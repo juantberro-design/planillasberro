@@ -47,7 +47,10 @@ export function cuandoTexto(fechaHora, ahora = Date.now(), conHora = true) {
 // Qué mostrar en la tarjeta del chofer según lo que dice el GPS de su camioneta
 export function textoUnidad(u, ahora = Date.now()) {
   if (!u) return null
-  if (u.estado === 'sin_senal') {
+  // Con el motor apagado, el GPS manda datos muy de vez en cuando (a veces pasa más de una hora).
+  // Si el último dato dice que estaba parada con el motor apagado, sigue parada: no es falta de señal.
+  const paradaMotorApagado = !u.motorEncendido && !(Number(u.velocidad) > 0)
+  if (u.estado === 'sin_senal' && !paradaMotorApagado) {
     return { icono: '⚫', texto: u.ultimaSenal ? `Sin señal desde ${cuandoTexto(u.ultimaSenal, ahora, false)}` : 'Sin señal' }
   }
   if (u.estado === 'movimiento') return { icono: '🚚', texto: 'En movimiento' }
@@ -60,4 +63,12 @@ export function textoUnidad(u, ahora = Date.now()) {
     : ''
   if (u.geocerca) return { icono: '📍', texto: `En ${u.geocerca}${desde}` }
   return { icono: '🅿️', texto: `Detenida${desde}` }
+}
+
+// Enlace a Google Maps en el punto donde está la camioneta (null si no hay coordenadas)
+export function mapaUrl(u) {
+  const lat = Number(u?.lat)
+  const lng = Number(u?.lng)
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return null
+  return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`
 }

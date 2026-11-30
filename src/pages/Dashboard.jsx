@@ -11,7 +11,7 @@ import { useRecepcion } from '../hooks/useRecepcion'
 import RecepcionCamioneta, { CamionetaDelChofer } from '../components/RecepcionCamioneta.jsx'
 import { filaSinCamioneta } from '../utils/vehiculos'
 import { useGps } from '../hooks/useGps'
-import { textoUnidad, cuandoTexto } from '../utils/gps'
+import { textoUnidad, cuandoTexto, mapaUrl } from '../utils/gps'
 
 function hoy() {
   return hoyLocal()
@@ -221,7 +221,7 @@ export default function Dashboard() {
     const vehiculo = fila?.vehiculoId ? asignGps.vehiculoPorId(fila.vehiculoId) : null
     if (!vehiculo?.matricula) return null
     const unidad = gps.unidad(vehiculo.matricula)
-    if (unidad) return textoUnidad(unidad, gps.ahora)
+    if (unidad) return { ...textoUnidad(unidad, gps.ahora), mapa: mapaUrl(unidad) }
     if (gps.sinGps(vehiculo.matricula)) return { icono: '📡', texto: 'Sin GPS' }
     return null
   }
@@ -706,6 +706,20 @@ export default function Dashboard() {
                 {ubicacion && (
                   <div style={{ marginTop: '8px', fontSize: '12px', lineHeight: 1.35, fontWeight: '600', color: estado ? colores.texto : '#2d3748' }}>
                     {ubicacion.icono} {ubicacion.texto}
+                    {ubicacion.mapa && (
+                      <>
+                        {' · '}
+                        <a
+                          href={ubicacion.mapa}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={e => e.stopPropagation()}
+                          style={{ color: '#2b6cb0', textDecoration: 'underline', whiteSpace: 'nowrap' }}
+                        >
+                          Ver mapa
+                        </a>
+                      </>
+                    )}
                   </div>
                 )}
               </div>

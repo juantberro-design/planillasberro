@@ -11,7 +11,8 @@ import { useRecepcion } from '../hooks/useRecepcion'
 import RecepcionCamioneta, { CamionetaDelChofer } from '../components/RecepcionCamioneta.jsx'
 import { filaSinCamioneta } from '../utils/vehiculos'
 import { useGps } from '../hooks/useGps'
-import { textoUnidad, cuandoTexto, mapaUrl } from '../utils/gps'
+import { ubicacionDeChofer } from '../utils/gps'
+import AvisoGps from '../components/AvisoGps'
 
 function hoy() {
   return hoyLocal()
@@ -215,16 +216,7 @@ export default function Dashboard() {
   const turnoAhora = turnoActual()
   const asignAhora = useAsignacion(hoy(), turnoAhora, gps.instalado && turno !== turnoAhora)
   const asignGps = turno === turnoAhora ? asign : asignAhora
-  function ubicacionDe(choferId) {
-    if (!gps.alDia || !asignGps.cargado) return null
-    const fila = asignGps.filaDe(choferId)
-    const vehiculo = fila?.vehiculoId ? asignGps.vehiculoPorId(fila.vehiculoId) : null
-    if (!vehiculo?.matricula) return null
-    const unidad = gps.unidad(vehiculo.matricula)
-    if (unidad) return { ...textoUnidad(unidad, gps.ahora), mapa: mapaUrl(unidad) }
-    if (gps.sinGps(vehiculo.matricula)) return { icono: '📡', texto: 'Sin GPS' }
-    return null
-  }
+  const ubicacionDe = choferId => ubicacionDeChofer(gps, asignGps, choferId)
 
   // Ausencias en tiempo real (solo la oficina las necesita; el chofer siempre ve su tarjeta)
   useEffect(() => {
@@ -627,19 +619,7 @@ export default function Dashboard() {
       )}
 
       {/* AVISO SI EL GPS DEJÓ DE ACTUALIZARSE — solo oficina, mirando el día de hoy */}
-      {esOficina && gps.atrasado && (
-        <div style={{ background: '#fffaf0', border: '1px solid #fbd38d', borderRadius: '10px', padding: '10px 14px', marginBottom: '14px', fontSize: '13px', color: '#744210', lineHeight: 1.4 }}>
-          📡 {gps.actualizado
-            ? `El GPS no se actualiza desde ${cuandoTexto(gps.actualizado, gps.ahora)}`
-            : 'El GPS todavía no pudo traer datos'}, por eso no se ve dónde está cada camioneta.
-          {usuario.rol === 'admin' && (
-            <>
-              {' '}Si sigue así, avisale a Gabriel que revise el programa «GPS Berro» en el servidor.
-              {gps.error && <div style={{ marginTop: '4px', fontSize: '12px', color: '#975a16' }}>Detalle: {gps.error}</div>}
-            </>
-          )}
-        </div>
-      )}
+      {esOficina && <AvisoGps gps={gps} esAdmin={usuario.rol === 'admin'} />}
 
       {/* GRILLA DE CHOFERES */}
       {choferesFiltrados.length === 0 ? (

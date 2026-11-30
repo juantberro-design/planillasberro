@@ -65,6 +65,20 @@ export function textoUnidad(u, ahora = Date.now()) {
   return { icono: '🅿️', texto: `Detenida${desde}` }
 }
 
+// Dónde está un chofer: busca la camioneta que maneja en el turno de ahora (asign = useAsignacion
+// de hoy y el turno de ahora) y lo que dice el GPS de ella (gps = useGps).
+// Devuelve { icono, texto, mapa } o null si no hay nada para mostrar.
+export function ubicacionDeChofer(gps, asign, choferId) {
+  if (!gps?.alDia || !asign?.cargado) return null
+  const fila = asign.filaDe(choferId)
+  const vehiculo = fila?.vehiculoId ? asign.vehiculoPorId(fila.vehiculoId) : null
+  if (!vehiculo?.matricula) return null
+  const unidad = gps.unidad(vehiculo.matricula)
+  if (unidad) return { ...textoUnidad(unidad, gps.ahora), mapa: mapaUrl(unidad) }
+  if (gps.sinGps(vehiculo.matricula)) return { icono: '📡', texto: 'Sin GPS', mapa: null }
+  return null
+}
+
 // Enlace a Google Maps en el punto donde está la camioneta (null si no hay coordenadas)
 export function mapaUrl(u) {
   const lat = Number(u?.lat)

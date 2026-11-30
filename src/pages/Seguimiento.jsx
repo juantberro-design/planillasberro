@@ -3,6 +3,10 @@ import { useSearchParams } from 'react-router-dom'
 import { collection, onSnapshot } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useAuth } from '../hooks/useAuth.jsx'
+import { useGps } from '../hooks/useGps'
+import { useAsignacion } from '../hooks/useAsignacion'
+import { ubicacionDeChofer } from '../utils/gps'
+import AvisoGps from '../components/AvisoGps'
 
 // ─────────────────────────────────────────────────────────────
 // Pantalla de SEGUIMIENTO (rol "supervisor").
@@ -156,6 +160,13 @@ export default function Seguimiento() {
     return () => unsub()
   }, [fecha, turno])
 
+  // GPS: dónde está AHORA la camioneta de cada chofer (solo mirando el día de hoy).
+  // Se usa la camioneta que el chofer maneja en el turno de ahora, aunque se esté mirando el otro turno.
+  const gps = useGps(fecha === fechaLocal())
+  const asignAhora = useAsignacion(fechaLocal(), turnoActual(), gps.instalado)
+  const ubicacionDe = id => ubicacionDeChofer(gps, asignAhora, id)
+  const esAdmin = usuario?.rol === 'admin'
+
   // Mismos choferes que ve la oficina: fijos activos + puntuales de este día/turno.
   // Además, cualquier otro chofer que tenga planilla ese día (por ejemplo, uno que después se desactivó).
   // Los fijos que tienen falta o licencia ese día y turno no se listan (si igual tienen planilla, aparecen igual abajo).
@@ -180,6 +191,7 @@ export default function Seguimiento() {
   if (choferSeleccionado) {
     const chofer = todosChoferes.find(c => c.id === choferSeleccionado)
     const r = planillas[choferSeleccionado] ? resumir(planillas[choferSeleccionado]) : RESUMEN_VACIO
+    const ubicacion = ubicacionDe(choferSeleccionado)
     return (
       <div style={contenedor}>
         <BotonGrande onClick={volver}>← Volver a la lista</BotonGrande>
@@ -190,6 +202,21 @@ export default function Seguimiento() {
         <div style={{ color: '#666', fontSize: '15px', marginBottom: '14px' }}>
           {fechaLinda(fecha)} · Turno {turno}
         </div>
+
+        <AvisoGps gps={gps} esAdmin={esAdmin} />
+
+        {/* Dónde está ahora la camioneta (GPS) */}
+        {ubicacion && (
+          <div style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '12px 14px', marginBottom: '14px' }}>
+            <div style={{ fontSize: '16px', fontWeight: '600', color: '#1a1a2e' }}>{ubicacion.icono} {ubicacion.texto}</div>
+            {ubicacion.mapa && (
+              <a href={ubicacion.mapa} target="_blank" rel="noopener noreferrer"
+                style={{ display: 'block', marginTop: '10px', padding: '12px', textAlign: 'center', fontSize: '16px', fontWeight: '600', background: '#ebf4ff', color: '#2b6cb0', border: '1px solid #bee3f8', borderRadius: '10px', textDecoration: 'none' }}>
+                🗺️ Ver en el mapa
+              </a>
+            )}
+          </div>
+        )}
 
         {error && <Aviso>{error}</Aviso>}
 
@@ -294,6 +321,8 @@ export default function Seguimiento() {
         ))}
       </div>
 
+      <AvisoGps gps={gps} esAdmin={esAdmin} />
+
       {error && <Aviso>{error}</Aviso>}
       {cargando && !error && <div style={{ textAlign: 'center', color: '#888', padding: '20px' }}>Cargando...</div>}
 
@@ -301,6 +330,7 @@ export default function Seguimiento() {
         const r = planillas[chofer.id] ? resumir(planillas[chofer.id]) : RESUMEN_VACIO
         const est = estado(r)
         const c = COLORES[est]
+        const ubicacion = ubicacionDe(chofer.id)
         return (
           <button key={chofer.id} onClick={() => abrirChofer(chofer.id)}
             style={{
@@ -318,6 +348,12 @@ export default function Seguimiento() {
               <div style={{ display: 'flex', gap: '18px', marginTop: '8px', fontSize: '16px', color: c.texto }}>
                 {r.retiros.length > 0 && <span>📥 Retiros <b>{r.retirosHechos}/{r.retiros.length}</b></span>}
                 {r.entregas.length > 0 && <span>📦 Entregas <b>{r.entregasHechas}/{r.entregas.length}</b></span>}
+              </div>
+            )}
+            {/* Dónde está ahora (para ver el mapa, se toca el chofer) */}
+            {ubicacion && (
+              <div style={{ marginTop: '8px', fontSize: '15px', fontWeight: '600', color: c.texto }}>
+                {ubicacion.icono} {ubicacion.texto}
               </div>
             )}
           </button>

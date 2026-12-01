@@ -20,6 +20,7 @@ export default function Layout() {
     { path: '/seguimiento', label: '👀 Seguimiento', roles: ['supervisor', 'admin', 'operador', 'coordinador'] },
     { path: '/pallets', label: '📦 Pallets a desarmar', roles: ['admin', 'operador', 'coordinador'] },
     { path: '/retiros-precargados', label: '📋 Retiros precargados', roles: ['admin', 'operador', 'coordinador'] },
+    { path: '/retiros-puntuales', label: '📄 Retiros puntuales', roles: ['admin', 'coordinador'] },
     { path: '/informes', label: '📊 Informes', roles: ['admin', 'operador', 'coordinador'] },
     { path: '/vehiculos', label: '🚐 Camionetas', roles: ['admin', 'coordinador', 'mantenimiento'] },
     { path: '/admin', label: '⚙️ Admin', roles: ['admin'] },
@@ -34,9 +35,9 @@ export default function Layout() {
   return (
     <div style={{ minHeight: '100vh', background: '#f0f2f5' }}>
       <div className="berro-header-no-print" style={{
-        background: '#1a1a2e', color: 'white', padding: '0 16px',
+        background: '#1a1a2e', color: 'white', padding: '6px 16px',
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        height: '56px', boxShadow: '0 2px 8px rgba(0,0,0,0.2)', position: 'relative', zIndex: 100
+        minHeight: '56px', boxSizing: 'border-box', boxShadow: '0 2px 8px rgba(0,0,0,0.2)', position: 'relative', zIndex: 100
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
           {/* Botón hamburguesa — solo visible en mobile vía CSS */}
@@ -53,8 +54,9 @@ export default function Layout() {
           <span style={{ fontWeight: '700', fontSize: '15px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             Transportes Berro
           </span>
-          {/* Nav horizontal — se oculta en mobile vía CSS, reemplazado por el menú desplegable */}
-          <nav className="berro-nav-desktop" style={{ display: 'flex', gap: '4px', marginLeft: '20px' }}>
+          {/* Nav horizontal — se oculta en mobile vía CSS, reemplazado por el menú desplegable.
+              Si en la pantalla no entran todos los botones, pasan a una segunda fila (en vez de taparse con "Salir"). */}
+          <nav className="berro-nav-desktop" style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 4px', marginLeft: '20px' }}>
             {navItems.map(item => (
               <button key={item.path} onClick={() => ir(item.path)}
                 style={{

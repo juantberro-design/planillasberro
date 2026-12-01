@@ -12,6 +12,7 @@ import RetirosPrecargados from './pages/RetirosPrecargados'
 import Configuracion from './pages/Configuracion'
 import Seguimiento from './pages/Seguimiento'
 import Vehiculos from './pages/Vehiculos'
+import RetirosPuntuales from './pages/RetirosPuntuales'
 import Layout from './components/Layout'
 
 function PrivateRoute({ children, roles }) {
@@ -84,6 +85,11 @@ export default function App() {
           <Route path="vehiculos" element={
             <PrivateRoute roles={['admin','coordinador','mantenimiento']}>
               <Vehiculos />
+            </PrivateRoute>
+          } />
+          <Route path="retiros-puntuales" element={
+            <PrivateRoute roles={['admin','coordinador']}>
+              <RetirosPuntuales />
             </PrivateRoute>
           } />
           <Route path="configuracion" element={<Configuracion />} />

@@ -1,7 +1,8 @@
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { signOut } from 'firebase/auth'
-import { useState } from 'react'
-import { auth } from '../firebase'
+import { useState, useEffect } from 'react'
+import { collection, onSnapshot, query, where } from 'firebase/firestore'
+import { auth, db } from '../firebase'
 import { useAuth } from '../hooks/useAuth.jsx'
 
 export default function Layout() {
@@ -9,6 +10,22 @@ export default function Layout() {
   const navigate = useNavigate()
   const location = useLocation()
   const [menuAbierto, setMenuAbierto] = useState(false)
+  const [pendientesRetiros, setPendientesRetiros] = useState(0)
+
+  // Globito rojo de "Retiros puntuales": cuenta en vivo las órdenes sin marcar "Ya se hizo".
+  // Solo para admin y coordinador (los únicos que pueden leer esa colección).
+  useEffect(() => {
+    if (!['admin', 'coordinador'].includes(usuario?.rol)) {
+      setPendientesRetiros(0)
+      return
+    }
+    const q = query(collection(db, 'ordenesRetiro'), where('hecho', '==', false))
+    const desuscribir = onSnapshot(q,
+      snap => setPendientesRetiros(snap.size),
+      () => setPendientesRetiros(0) // si falla, simplemente no se muestra el globito
+    )
+    return () => desuscribir()
+  }, [usuario?.rol])
 
   async function cerrarSesion() {
     await signOut(auth)
@@ -66,6 +83,7 @@ export default function Layout() {
                   fontWeight: location.pathname === item.path ? '600' : '400'
                 }}>
                 {item.label}
+                {item.path === '/retiros-puntuales' && <Globito cantidad={pendientesRetiros} />}
               </button>
             ))}
           </nav>
@@ -100,6 +118,7 @@ export default function Layout() {
                 fontWeight: location.pathname === item.path ? '600' : '400'
               }}>
               {item.label}
+              {item.path === '/retiros-puntuales' && <Globito cantidad={pendientesRetiros} />}
             </button>
           ))}
         </div>
@@ -119,5 +138,20 @@ export default function Layout() {
         }
       `}</style>
     </div>
+  )
+}
+
+// Círculo rojo con el número de pendientes. Si no hay ninguna, no se muestra.
+function Globito({ cantidad }) {
+  if (!cantidad) return null
+  return (
+    <span style={{
+      display: 'inline-block', marginLeft: '6px', minWidth: '18px', height: '18px',
+      padding: '0 5px', boxSizing: 'border-box', borderRadius: '9px',
+      background: '#e53e3e', color: 'white', fontSize: '11px', fontWeight: '700',
+      lineHeight: '18px', textAlign: 'center', verticalAlign: 'middle'
+    }}>
+      {cantidad > 99 ? '99+' : cantidad}
+    </span>
   )
 }

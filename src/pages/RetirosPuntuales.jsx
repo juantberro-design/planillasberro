@@ -6,7 +6,7 @@ import OrdenRetiroForm from '../components/OrdenRetiroForm.jsx'
 import CotizadorRetiro from '../components/CotizadorRetiro.jsx'
 import {
   ordenarPendientes, etiquetaCuando, textoFechaOrden, linkMapa, fmtPeso, fmtMin,
-  momentoTexto, normalizar, valoresDe, PERSONAL
+  momentoTexto, normalizar, valoresDe, PERSONAL, fechaDM
 } from '../utils/cotizador'
 
 // Retiros puntuales (solo admin y coordinador): órdenes de retiro y cotizador.
@@ -61,15 +61,21 @@ export default function RetirosPuntuales() {
   }, [])
 
   useEffect(() => {
+    if (!usuario?.uid) return
     const fallo = () => setError('No se pudo cargar el historial. Revisá la conexión y recargá la página.')
+    // El admin ve el historial de todos (de a 200, con "Mostrar más viejos").
+    // El resto ve solo lo que cargó cada uno (son pocas, se traen todas).
+    const consulta = coleccion => esAdmin
+      ? query(collection(db, coleccion), orderBy('creadoAt', 'desc'), limit(cantidad))
+      : query(collection(db, coleccion), where('creadoPor', '==', usuario.uid))
     const cortar = [
-      onSnapshot(query(collection(db, 'ordenesRetiro'), orderBy('creadoAt', 'desc'), limit(cantidad)),
+      onSnapshot(consulta('ordenesRetiro'),
         s => setOrdenes(s.docs.map(d => ({ id: d.id, ...d.data() })).sort(porFechaDeCarga)), fallo),
-      onSnapshot(query(collection(db, 'cotizaciones'), orderBy('creadoAt', 'desc'), limit(cantidad)),
+      onSnapshot(consulta('cotizaciones'),
         s => setCotizaciones(s.docs.map(d => ({ id: d.id, ...d.data() })).sort(porFechaDeCarga)), fallo)
     ]
     return () => cortar.forEach(f => f())
-  }, [cantidad])
+  }, [cantidad, esAdmin, usuario?.uid])
 
   useEffect(() => () => clearTimeout(timerAviso.current), [])
 
@@ -115,6 +121,18 @@ export default function RetirosPuntuales() {
       await updateDoc(doc(db, 'ordenesRetiro', o.id), { hecho: false, hechoAt: deleteField(), hechoPorNombre: deleteField() })
       if (desdeDeshacer) setAviso(null)
       else mostrarAviso(`La orden de ${nombreOrden(o)} volvió a Pendientes.`)
+    } catch {
+      mostrarAviso('No se pudo cambiar. Revisá la conexión y probá de nuevo.')
+    }
+  }
+
+  // Saca la marca "Asignada a…" (la orden vuelve a poder traerse a una planilla).
+  // No borra la fila de la planilla del chofer: eso se hace a mano.
+  async function quitarAsignacion(o) {
+    const a = o.asignada || {}
+    if (!window.confirm(`¿Quitar la orden de ${nombreOrden(o)} de la planilla de ${a.choferNombre || 'el chofer'}?\n\nOjo: la fila queda en la planilla del chofer. Borrala a mano si hace falta.`)) return
+    try {
+      await updateDoc(doc(db, 'ordenesRetiro', o.id), { asignada: deleteField() })
     } catch {
       mostrarAviso('No se pudo cambiar. Revisá la conexión y probá de nuevo.')
     }
@@ -178,6 +196,7 @@ export default function RetirosPuntuales() {
           onNueva={() => abrirEnDocumento({})}
           onHecha={marcarHecha}
           onAbrir={o => abrirEnDocumento({ orden: o })}
+          onQuitarAsignacion={quitarAsignacion}
         />
       )}
 
@@ -222,7 +241,7 @@ export default function RetirosPuntuales() {
           {subHistorial === 'documentos'
             ? <HistorialOrdenes ordenes={ordenes} buscar={buscar} onAbrir={o => abrirEnDocumento({ orden: o })} onHecha={marcarHecha} onPendiente={o => volverAPendiente(o)} onBorrar={borrarOrden} />
             : <HistorialCotizaciones cotizaciones={cotizaciones} ordenes={ordenes} buscar={buscar} onOrden={c => abrirEnDocumento({ cotizacion: c })} onEditar={c => abrirEnCotizar({ cotizacion: c })} onBorrar={borrarCotizacion} />}
-          {((subHistorial === 'documentos' ? ordenes : cotizaciones)?.length || 0) >= cantidad && (
+          {esAdmin && ((subHistorial === 'documentos' ? ordenes : cotizaciones)?.length || 0) >= cantidad && (
             <button type="button" onClick={() => setCantidad(c => c + CANTIDAD_HISTORIAL)}
               style={{ ...BTN, width: '100%', background: '#e2e8f0', color: '#333' }}>
               Mostrar más viejos
@@ -250,7 +269,7 @@ export default function RetirosPuntuales() {
 }
 
 // ── Lista de órdenes que falta hacer ──
-function Pendientes({ pendientes, onNueva, onHecha, onAbrir }) {
+function Pendientes({ pendientes, onNueva, onHecha, onAbrir, onQuitarAsignacion }) {
   if (pendientes === null) return <div style={{ padding: '30px', textAlign: 'center', color: '#888' }}>Cargando…</div>
   const lista = ordenarPendientes(pendientes)
   return (
@@ -262,12 +281,12 @@ function Pendientes({ pendientes, onNueva, onHecha, onAbrir }) {
         <div style={{ ...CAJA, textAlign: 'center', color: '#666', padding: '30px 16px' }}>
           No hay órdenes pendientes. 🎉
         </div>
-      ) : lista.map(o => <TarjetaPendiente key={o.id} o={o} onHecha={onHecha} onAbrir={onAbrir} />)}
+      ) : lista.map(o => <TarjetaPendiente key={o.id} o={o} onHecha={onHecha} onAbrir={onAbrir} onQuitarAsignacion={onQuitarAsignacion} />)}
     </div>
   )
 }
 
-function TarjetaPendiente({ o, onHecha, onAbrir }) {
+function TarjetaPendiente({ o, onHecha, onAbrir, onQuitarAsignacion }) {
   const cuando = etiquetaCuando(o)
   const mapa = linkMapa(o)
   const [marcando, setMarcando] = useState(false)
@@ -279,6 +298,11 @@ function TarjetaPendiente({ o, onHecha, onAbrir }) {
   return (
     <div style={{ ...CAJA, borderLeft: `5px solid ${cuando.color}` }}>
       <div style={{ ...CHIP, color: cuando.color, background: cuando.fondo, fontSize: '13px' }}>{cuando.texto}</div>
+      {o.asignada && (
+        <div style={{ ...CHIP, color: '#553c9a', background: '#faf5ff', fontSize: '13px' }}>
+          🚚 Asignada a {o.asignada.choferNombre || 'un chofer'} · {fechaDM(o.asignada.fecha)} {o.asignada.turno}
+        </div>
+      )}
       <div style={{ fontSize: '18px', fontWeight: '700', color: '#1a1a2e', marginTop: '4px' }}>
         {o.destNombre || 'Sin destinatario'}
         {o.destLocalidad && <span style={{ fontWeight: '400', color: '#666' }}> · {o.destLocalidad}</span>}
@@ -312,6 +336,11 @@ function TarjetaPendiente({ o, onHecha, onAbrir }) {
             style={{ ...BTN, flex: '1 1 110px', background: '#ebf8ff', color: '#2b6cb0', textDecoration: 'none', textAlign: 'center', boxSizing: 'border-box' }}>
             🗺️ Mapa
           </a>
+        )}
+        {o.asignada && (
+          <button type="button" onClick={() => onQuitarAsignacion(o)} style={{ ...BTN, flex: '1 1 110px', background: '#faf5ff', color: '#553c9a', border: '1px solid #d6bcfa' }}>
+            ↩️ Quitar asignación
+          </button>
         )}
       </div>
     </div>

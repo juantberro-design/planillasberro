@@ -1,6 +1,6 @@
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
-import { doc, getDoc, setDoc, addDoc, serverTimestamp, collection, getDocs, increment, onSnapshot } from 'firebase/firestore'
+import { doc, getDoc, setDoc, addDoc, serverTimestamp, collection, getDocs, increment, onSnapshot, updateDoc, deleteField, query, where } from 'firebase/firestore'
 import { db } from '../firebase'
 import { hoyLocal } from '../utils/fechas'
 import { useAuth } from '../hooks/useAuth.jsx'
@@ -11,6 +11,7 @@ import { useRecepcion } from '../hooks/useRecepcion'
 import RecepcionCamioneta from '../components/RecepcionCamioneta.jsx'
 import { filaSinCamioneta } from '../utils/vehiculos'
 import { textoADias } from '../utils/precargados'
+import { ordenarPendientes, etiquetaCuando } from '../utils/cotizador'
 
 // Cómo se ven Levantes y Clientes puntuales mientras el chofer no tiene camioneta: grises y sin poder tocarse
 const BLOQUEADO = { opacity: 0.4, pointerEvents: 'none', userSelect: 'none' }
@@ -211,6 +212,8 @@ export default function Planilla() {
   const esOficina = ['admin', 'operador', 'coordinador'].includes(usuario.rol)
   // Solo el coordinador y el admin pueden escribir la carga estimada
   const puedeEstimar = ['admin', 'coordinador'].includes(usuario.rol)
+  // Solo el coordinador y el admin pueden traer órdenes de "Retiros puntuales" a la planilla
+  const puedeTraerOrden = ['admin', 'coordinador'].includes(usuario.rol)
   // Los operadores NO ven la carga estimada (los confunde). La ven admin, coordinador y el chofer.
   const verEstimado = usuario.rol !== 'operador'
   const grillaRetiros = verEstimado ? GRILLA_RETIROS : GRILLA_RETIROS_SIN_EST
@@ -234,6 +237,9 @@ export default function Planilla() {
   const [okStates, setOkStates] = useState([false])
   const [remitoOkStates, setRemitoOkStates] = useState([false])
   const [avisoPlantilla, setAvisoPlantilla] = useState('') // mensaje de éxito/error al cargar plantilla
+  // "📄 Traer orden de retiro" (solo admin y coordinador): null = cerrado, 'cargando', 'error' o la lista de órdenes
+  const [ordenesParaTraer, setOrdenesParaTraer] = useState(null)
+  const [avisoPuntual, setAvisoPuntual] = useState('')
   const [cargandoPlantilla, setCargandoPlantilla] = useState(false)
   // Se incrementa cada vez que se aplican datos remotos (nunca mientras hay una
   // edición local pendiente). Forma parte de la key de los inputs no controlados
@@ -518,6 +524,67 @@ export default function Planilla() {
     datos.current[seccion][i][campo] = valor
     setSnapshot(JSON.parse(JSON.stringify(datos.current)))
     programar(delay)
+  }
+
+  // ── Órdenes de retiro (pestaña "Retiros puntuales") ──
+  // Una orden pendiente se trae a "Clientes puntuales" de esta planilla. La fila queda unida a la
+  // orden (ordenRetiroId) y, cuando la oficina le pone el ✓, la orden se marca sola como "Ya se hizo".
+
+  // Abre la lista de órdenes pendientes que todavía no están en la planilla de ningún chofer
+  async function abrirOrdenesParaTraer() {
+    setAvisoPuntual('')
+    setOrdenesParaTraer('cargando')
+    try {
+      const snap = await getDocs(query(collection(db, 'ordenesRetiro'), where('hecho', '==', false)))
+      const libres = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(o => !o.asignada)
+      setOrdenesParaTraer(ordenarPendientes(libres))
+    } catch {
+      setOrdenesParaTraer('error')
+    }
+  }
+
+  // Carga la orden en la primera fila vacía de Clientes puntuales (o agrega una fila al final)
+  async function traerOrden(o) {
+    try {
+      // Primero se marca la orden como asignada, así no se puede traer dos veces
+      await updateDoc(doc(db, 'ordenesRetiro', o.id), {
+        asignada: { fecha, turno, choferId, choferNombre: nombreChofer || '', porNombre: usuario?.nombre || '', at: Date.now() }
+      })
+    } catch {
+      setOrdenesParaTraer(null)
+      setAvisoPuntual('No se pudo traer la orden. Revisá la conexión y probá de nuevo.')
+      return
+    }
+    const fila = {
+      ...puntualVacio(),
+      cliente: o.empresaRetiro || o.destNombre || 'Retiro puntual',
+      // Lo que el chofer ve como comentario de la oficina: dónde retira y qué
+      comOficina: [o.dirRetiro, o.articulos?.length ? o.articulos.join(', ') : ''].filter(Boolean).join(' · '),
+      ordenRetiroId: o.id
+    }
+    const puntuales = datos.current.clientesPuntuales
+    const vacia = puntuales.findIndex(l => !l.cliente || !l.cliente.trim())
+    if (vacia >= 0) puntuales[vacia] = fila
+    else puntuales.push(fila)
+    setSnapshot(JSON.parse(JSON.stringify(datos.current)))
+    setRefreshKey(k => k + 1) // para que los casilleros muestren lo que se cargó
+    programar(0)
+    setOrdenesParaTraer(null)
+    setAvisoPuntual(`Se cargó la orden de ${fila.cliente}. Cuando le pongas el ✓, se marca sola como hecha.`)
+    setTimeout(() => setAvisoPuntual(''), 6000)
+  }
+
+  // ✓ de la oficina en Clientes puntuales. Si la fila vino de una orden de retiro,
+  // la orden se marca como hecha (o vuelve a pendiente si se saca el ✓).
+  function tildarPuntual(i) {
+    const fila = datos.current.clientesPuntuales[i]
+    const nuevo = !fila.controlOk
+    set('clientesPuntuales', i, 'controlOk', nuevo, 0)
+    if (!fila.ordenRetiroId) return
+    updateDoc(doc(db, 'ordenesRetiro', fila.ordenRetiroId), nuevo
+      ? { hecho: true, hechoAt: Date.now(), hechoPorNombre: usuario?.nombre || '' }
+      : { hecho: false, hechoAt: deleteField(), hechoPorNombre: deleteField() }
+    ).catch(() => setAvisoPuntual('El ✓ quedó en la planilla, pero no se pudo marcar la orden en Retiros puntuales. Avisale al coordinador.'))
   }
 
   // Verifica si la planilla actual (este chofer/turno/fecha) tiene algo cargado en Levantes.
@@ -993,12 +1060,26 @@ export default function Planilla() {
       {/* CLIENTES PUNTUALES oficina */}
       {esOficina && (
         <div style={{ background:'white', borderRadius:'12px', padding:'20px', marginBottom:'20px', boxShadow:'0 1px 4px rgba(0,0,0,0.06)', overflowX:'auto', ...(bloqueado ? BLOQUEADO : {}) }}>
-          <h3 style={{ margin:'0 0 16px', color:'#1a1a2e' }}>Clientes puntuales</h3>
+          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'12px', flexWrap:'wrap', gap:'10px' }}>
+            <h3 style={{ margin:0, color:'#1a1a2e' }}>Clientes puntuales</h3>
+            {puedeTraerOrden && !soloLectura && (
+              <button onClick={abrirOrdenesParaTraer}
+                style={{ padding:'8px 16px', background:'#ebf8ff', color:'#3182ce', border:'1px solid #3182ce', borderRadius:'8px', fontSize:'13px', fontWeight:'600', cursor:'pointer' }}>
+                📄 Traer orden de retiro
+              </button>
+            )}
+          </div>
+          {avisoPuntual && (
+            <div style={{ background: avisoPuntual.startsWith('Se cargó') ? '#e6ffed' : '#fff3cd', color: avisoPuntual.startsWith('Se cargó') ? '#276749' : '#856404', padding:'10px 14px', borderRadius:'8px', fontSize:'13px', marginBottom:'14px' }}>
+              {avisoPuntual}
+            </div>
+          )}
           <div style={{ display:'grid', gridTemplateColumns:grillaRetiros, gap:'6px', marginBottom:'4px' }}>
             {titulosRetiros.map(h=><label key={h} style={LS}>{h}</label>)}
           </div>
           {clientesPuntuales.map((l,i) => (
-            <div key={i} style={{ display:'grid', gridTemplateColumns:grillaRetiros, gap:'6px', marginBottom:'8px', alignItems:'end', background: snapshot.clientesPuntuales[i]?.controlOk ? '#e6ffed' : 'transparent', borderRadius:'8px', padding:'4px', boxSizing:'border-box' }}>
+            <div key={i}>
+            <div style={{ display:'grid', gridTemplateColumns:grillaRetiros, gap:'6px', marginBottom:'8px', alignItems:'end', background: snapshot.clientesPuntuales[i]?.controlOk ? '#e6ffed' : 'transparent', borderRadius:'8px', padding:'4px', boxSizing:'border-box' }}>
               <Campo seccion="clientesPuntuales" i={i} campo="cliente" delay={5000} placeholder="Nombre cliente" />
               {verEstimado && <Campo seccion="clientesPuntuales" i={i} campo="estPallets" type="number" delay={3000} disabled={!puedeEstimar} />}
               {verEstimado && <Campo seccion="clientesPuntuales" i={i} campo="estBultos" type="number" delay={3000} disabled={!puedeEstimar} />}
@@ -1008,14 +1089,57 @@ export default function Planilla() {
               <Campo seccion="clientesPuntuales" i={i} campo="comOficina" delay={5000} placeholder="..." />
               <div style={{ display:'flex', justifyContent:'center', alignItems:'center' }}>
                 <button
-                  onClick={() => set('clientesPuntuales', i, 'controlOk', !datos.current.clientesPuntuales[i].controlOk, 0)}
+                  onClick={() => tildarPuntual(i)}
                   title="Control oficina"
                   style={{ width:'36px', height:'36px', borderRadius:'50%', border:`2px solid ${snapshot.clientesPuntuales[i]?.controlOk?'#3182ce':'#ddd'}`, background:snapshot.clientesPuntuales[i]?.controlOk?'#3182ce':'white', color:snapshot.clientesPuntuales[i]?.controlOk?'white':'#aaa', cursor:'pointer', fontSize:'16px', display:'flex', alignItems:'center', justifyContent:'center' }}>
                   ✓
                 </button>
               </div>
             </div>
+            {l.ordenRetiroId && (
+              <div style={{ fontSize:'12px', color:'#2b6cb0', margin:'-4px 0 10px 6px' }}>
+                📄 Orden de retiro — {l.controlOk ? 'marcada como hecha en Retiros puntuales' : 'al ponerle el ✓ se marca como hecha en Retiros puntuales'}
+              </div>
+            )}
+            </div>
           ))}
+        </div>
+      )}
+
+      {/* Ventana para elegir la orden de retiro */}
+      {ordenesParaTraer !== null && (
+        <div onClick={() => setOrdenesParaTraer(null)}
+          style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.45)', zIndex:300, display:'flex', alignItems:'flex-start', justifyContent:'center', padding:'40px 12px', overflowY:'auto' }}>
+          <div onClick={ev => ev.stopPropagation()}
+            style={{ background:'white', borderRadius:'12px', padding:'18px', width:'min(560px, 100%)', boxSizing:'border-box', boxShadow:'0 8px 24px rgba(0,0,0,0.25)' }}>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'6px' }}>
+              <h3 style={{ margin:0, color:'#1a1a2e' }}>📄 Traer orden de retiro</h3>
+              <button onClick={() => setOrdenesParaTraer(null)} style={{ background:'none', border:'none', fontSize:'22px', cursor:'pointer', color:'#666' }}>×</button>
+            </div>
+            <p style={{ margin:'0 0 14px', fontSize:'13px', color:'#666' }}>
+              Elegí la orden para cargarla en Clientes puntuales de {nombreChofer || 'este chofer'} ({turno}).
+            </p>
+            {ordenesParaTraer === 'cargando' && <p style={{ color:'#888' }}>Cargando…</p>}
+            {ordenesParaTraer === 'error' && <p style={{ color:'#c53030' }}>No se pudieron cargar las órdenes. Revisá la conexión y probá de nuevo.</p>}
+            {Array.isArray(ordenesParaTraer) && ordenesParaTraer.length === 0 && (
+              <p style={{ color:'#666' }}>No hay órdenes pendientes para asignar. Las que ya están en la planilla de algún chofer no aparecen acá.</p>
+            )}
+            {Array.isArray(ordenesParaTraer) && ordenesParaTraer.map(o => {
+              const cuando = etiquetaCuando(o)
+              return (
+                <button key={o.id} onClick={() => traerOrden(o)}
+                  style={{ display:'block', width:'100%', textAlign:'left', background:'#f8f9fa', border:'1px solid #e2e8f0', borderLeft:`5px solid ${cuando.color}`, borderRadius:'10px', padding:'12px', marginBottom:'10px', cursor:'pointer', fontFamily:'inherit' }}>
+                  <span style={{ display:'inline-block', fontSize:'12px', fontWeight:'600', color:cuando.color, background:cuando.fondo, padding:'2px 8px', borderRadius:'999px' }}>{cuando.texto}</span>
+                  <div style={{ fontSize:'16px', fontWeight:'700', color:'#1a1a2e', marginTop:'4px' }}>📍 {o.empresaRetiro || 'Sin empresa'}</div>
+                  {o.dirRetiro && <div style={{ fontSize:'13px', color:'#555' }}>{o.dirRetiro}</div>}
+                  <div style={{ fontSize:'13px', color:'#555', marginTop:'2px' }}>
+                    Para: {o.destNombre || '—'}{o.destLocalidad ? ` · ${o.destLocalidad}` : ''}
+                  </div>
+                  {o.articulos?.length > 0 && <div style={{ fontSize:'13px', color:'#555' }}>📦 {o.articulos.join(' · ')}</div>}
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
 

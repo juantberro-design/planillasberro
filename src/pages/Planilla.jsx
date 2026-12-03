@@ -103,7 +103,55 @@ const crearIdEntrega = () => `e${Date.now()}-${(contadorId++).toString(36)}`
 const entregaVacia = () => ({ id: crearIdEntrega(), remitente:'', destinatario:'', aCobrar:'', bultos:'', remito:'', comentarios:'', ok:false, remitoOk:false })
 // estPallets / estBultos = carga estimada del retiro (la cargan el coordinador o el admin)
 const levanteVacio = () => ({ cliente:'', estPallets:'', estBultos:'', bultos:'', palletDesarmar:'', comChofer:'', comOficina:'', controlOk:false })
-const puntualVacio = () => ({ cliente:'', estPallets:'', estBultos:'', bultos:'', palletDesarmar:'', comChofer:'', comOficina:'', controlOk:false })
+// Clientes puntuales además tienen:
+//   comCoord = comentario del coordinador (lo escriben coordinador y admin; lo ven todos, también el chofer)
+//   spp      = SPP (lo escriben coordinador y admin; lo ve la oficina, NO el chofer)
+//   ordenRetiroId, ordenDir, ordenMaps = si vino de una orden de "Retiros puntuales" (para el botón "Cómo llegar")
+const puntualVacio = () => ({ cliente:'', estPallets:'', estBultos:'', bultos:'', palletDesarmar:'', comChofer:'', comOficina:'', comCoord:'', spp:'', controlOk:false })
+
+// ── Botón "Cómo llegar" (Google Maps o Waze) ──
+// Busca coordenadas dentro de un link largo de Google Maps (@-34.9,-56.1 · ?q=-34.9,-56.1 · !3d-34.9!4d-56.1)
+function coordenadasDeLink(link) {
+  const t = link || ''
+  const m = t.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/)
+    || t.match(/[?&](?:q|ll|query|destination)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/)
+    || t.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/)
+  return m ? `${m[1]},${m[2]}` : ''
+}
+// Links para ir al retiro. Waze no entiende los links cortos de Google (maps.app.goo.gl):
+// usa las coordenadas si el link las trae y, si no, busca la dirección escrita.
+function linksComoLlegar(l) {
+  const link = (l.ordenMaps || '').trim()
+  const dir = (l.ordenDir || '').trim()
+  const coords = coordenadasDeLink(link)
+  const busqueda = dir ? encodeURIComponent(`${dir}, Uruguay`) : ''
+  const google = link || (busqueda ? `https://www.google.com/maps/search/?api=1&query=${busqueda}` : '')
+  const waze = coords ? `https://waze.com/ul?ll=${coords}&navigate=yes`
+    : busqueda ? `https://waze.com/ul?q=${busqueda}&navigate=yes` : ''
+  return { google, waze }
+}
+function BotonComoLlegar({ l }) {
+  const [abierto, setAbierto] = useState(false)
+  const { google, waze } = linksComoLlegar(l)
+  if (!google && !waze) return null
+  const estiloApp = { flex:'1 1 120px', padding:'11px 14px', borderRadius:'8px', fontSize:'15px', fontWeight:'600', textAlign:'center', textDecoration:'none', boxSizing:'border-box' }
+  return (
+    <div style={{ marginTop:'10px' }}>
+      {!abierto ? (
+        <button type="button" onClick={() => setAbierto(true)}
+          style={{ width:'100%', padding:'12px', background:'#ebf8ff', color:'#2b6cb0', border:'1px solid #90cdf4', borderRadius:'8px', fontSize:'15px', fontWeight:'600', cursor:'pointer' }}>
+          🗺️ Cómo llegar
+        </button>
+      ) : (
+        <div style={{ display:'flex', gap:'8px', flexWrap:'wrap' }}>
+          {google && <a href={google} target="_blank" rel="noopener noreferrer" onClick={() => setAbierto(false)} style={{ ...estiloApp, background:'#2b6cb0', color:'white' }}>Google Maps</a>}
+          {waze && <a href={waze} target="_blank" rel="noopener noreferrer" onClick={() => setAbierto(false)} style={{ ...estiloApp, background:'#33ccff', color:'#1a1a2e' }}>Waze</a>}
+          <button type="button" onClick={() => setAbierto(false)} style={{ padding:'11px 14px', background:'#edf2f7', color:'#555', border:'none', borderRadius:'8px', fontSize:'15px', cursor:'pointer' }}>Cancelar</button>
+        </div>
+      )}
+    </div>
+  )
+}
 
 // Columnas de la tabla de retiros: Cliente | Est. pallets | Est. bultos | Bultos | Pallets a desarmar | Com. chofer | Com. oficina | ✓
 const GRILLA_RETIROS = '1.3fr 64px 64px 70px 90px 1fr 1fr 44px'
@@ -558,9 +606,11 @@ export default function Planilla() {
     const fila = {
       ...puntualVacio(),
       cliente: o.empresaRetiro || o.destNombre || 'Retiro puntual',
-      // Lo que el chofer ve como comentario de la oficina: dónde retira y qué
-      comOficina: [o.dirRetiro, o.articulos?.length ? o.articulos.join(', ') : ''].filter(Boolean).join(' · '),
-      ordenRetiroId: o.id
+      comCoord: (o.articulos || []).join(', '),   // la mercadería que hay que retirar
+      spp: o.spp || '',
+      ordenRetiroId: o.id,
+      ordenDir: o.dirRetiro || '',                 // no se muestra: es para el botón "Cómo llegar"
+      ordenMaps: o.mapsLink || ''
     }
     const puntuales = datos.current.clientesPuntuales
     const vacia = puntuales.findIndex(l => !l.cliente || !l.cliente.trim())
@@ -572,6 +622,14 @@ export default function Planilla() {
     setOrdenesParaTraer(null)
     setAvisoPuntual(`Se cargó la orden de ${fila.cliente}. Cuando le pongas el ✓, se marca sola como hecha.`)
     setTimeout(() => setAvisoPuntual(''), 6000)
+  }
+
+  // Si se cambia el SPP en la planilla, se cambia también en la orden de retiro (solo coordinador y admin)
+  function sincronizarSpp(i) {
+    const fila = datos.current.clientesPuntuales[i]
+    if (!puedeTraerOrden || !fila?.ordenRetiroId) return
+    updateDoc(doc(db, 'ordenesRetiro', fila.ordenRetiroId), { spp: (fila.spp || '').trim() })
+      .catch(() => setAvisoPuntual('El SPP quedó en la planilla, pero no se pudo cambiar en la orden de retiro. Revisá la conexión.'))
   }
 
   // ✓ de la oficina en Clientes puntuales. Si la fila vino de una orden de retiro,
@@ -754,7 +812,7 @@ export default function Planilla() {
   const entregasChofer = entregas.map((e,i)=>({...e,_i:i})).filter(e=>e.remitente||e.destinatario)
 
   // Input no controlado que no pierde foco
-  function Campo({ seccion, i, campo, delay=5000, type='text', disabled=false, placeholder='' }) {
+  function Campo({ seccion, i, campo, delay=5000, type='text', disabled=false, placeholder='', alSalir }) {
     const initialValue = datos.current[seccion][i][campo]
     return (
       <input
@@ -768,6 +826,7 @@ export default function Planilla() {
           datos.current[seccion][i][campo] = ev.target.value
           programar(delay)
         }}
+        onBlur={alSalir}
       />
     )
   }
@@ -865,6 +924,13 @@ export default function Planilla() {
             <strong>Oficina:</strong> {l.comOficina}
           </div>
         )}
+
+        {seccion === 'clientesPuntuales' && l.comCoord && (
+          <div style={{ marginTop:'10px', padding:'10px 12px', background:'#faf5ff', border:'1px solid #d6bcfa', borderRadius:'8px', fontSize:'15px', color:'#44337a' }}>
+            📝 <strong>Coordinador:</strong> {l.comCoord}
+          </div>
+        )}
+        {seccion === 'clientesPuntuales' && <BotonComoLlegar l={l} />}
       </div>
     )
   }
@@ -1096,9 +1162,25 @@ export default function Planilla() {
                 </button>
               </div>
             </div>
-            {l.ordenRetiroId && (
-              <div style={{ fontSize:'12px', color:'#2b6cb0', margin:'-4px 0 10px 6px' }}>
-                📄 Orden de retiro — {l.controlOk ? 'marcada como hecha en Retiros puntuales' : 'al ponerle el ✓ se marca como hecha en Retiros puntuales'}
+            {(puedeTraerOrden ? (l.cliente || l.ordenRetiroId) : (l.spp || l.comCoord || l.ordenRetiroId)) && (
+              <div style={{ display:'flex', gap:'10px 16px', flexWrap:'wrap', alignItems:'center', background:'#faf5ff', border:'1px solid #d6bcfa', borderRadius:'8px', padding:'8px 12px', margin:'-2px 0 14px' }}>
+                <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
+                  <span style={{ fontSize:'13px', fontWeight:'700', color:'#553c9a', whiteSpace:'nowrap' }}>💵 SPP</span>
+                  {puedeTraerOrden
+                    ? <div style={{ width:'120px' }}><Campo seccion="clientesPuntuales" i={i} campo="spp" delay={3000} placeholder="—" alSalir={() => sincronizarSpp(i)} /></div>
+                    : <span style={{ fontSize:'15px', fontWeight:'700', color:'#1a1a2e' }}>{l.spp || '—'}</span>}
+                </div>
+                <div style={{ display:'flex', alignItems:'center', gap:'8px', flex:'1 1 280px', minWidth:0 }}>
+                  <span style={{ fontSize:'13px', fontWeight:'700', color:'#553c9a', whiteSpace:'nowrap' }}>📝 Com. coordinador</span>
+                  {puedeTraerOrden
+                    ? <div style={{ flex:1 }}><Campo seccion="clientesPuntuales" i={i} campo="comCoord" delay={5000} placeholder="Ej: mercadería a retirar" /></div>
+                    : <span style={{ fontSize:'15px', color:'#1a1a2e' }}>{l.comCoord || '—'}</span>}
+                </div>
+                {l.ordenRetiroId && (
+                  <div style={{ flexBasis:'100%', fontSize:'12px', color:'#2b6cb0' }}>
+                    📄 Orden de retiro — {l.controlOk ? 'marcada como hecha en Retiros puntuales' : 'al ponerle el ✓ se marca como hecha en Retiros puntuales'}
+                  </div>
+                )}
               </div>
             )}
             </div>
@@ -1152,7 +1234,17 @@ export default function Planilla() {
           </div>
           <div className="berro-tabla-chofer" style={{ overflowX:'auto' }}>
             <HeaderLevante />
-            {puntualesChofer.map(l => <FilaLevante key={l._i} l={l} i={l._i} seccion="clientesPuntuales" clienteEditable={false} oficina={false} />)}
+            {puntualesChofer.map(l => (
+              <div key={l._i}>
+                <FilaLevante l={l} i={l._i} seccion="clientesPuntuales" clienteEditable={false} oficina={false} />
+                {(l.comCoord || l.ordenDir || l.ordenMaps) && (
+                  <div style={{ background:'#faf5ff', border:'1px solid #d6bcfa', borderRadius:'8px', padding:'8px 12px', margin:'-2px 0 14px', maxWidth:'480px' }}>
+                    {l.comCoord && <div style={{ fontSize:'14px', color:'#44337a' }}>📝 <strong>Coordinador:</strong> {l.comCoord}</div>}
+                    <BotonComoLlegar l={l} />
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </div>
       )}

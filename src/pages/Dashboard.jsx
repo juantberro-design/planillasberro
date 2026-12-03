@@ -35,7 +35,13 @@ function levanteConfirmado(l) {
   return !!(l.cliente && l.controlOk)
 }
 
-// Una entrega cuenta como "completa" si tiene remitente o destinatario Y la oficina confirmó el remito firmado
+// Una entrega cuenta como "hecha" (para el número de la tarjeta) cuando el chofer marcó que la entregó
+function entregaHecha(e) {
+  return !!((e.remitente || e.destinatario) && e.ok)
+}
+
+// Una entrega está "confirmada" si tiene remitente o destinatario Y la oficina confirmó el remito firmado.
+// El color de la tarjeta (amarillo/verde) depende de esto, igual que en levantes con el tilde azul.
 function entregaCompleta(e) {
   return !!((e.remitente || e.destinatario) && e.remitoOk)
 }
@@ -56,7 +62,11 @@ function calcularProgreso(data) {
       confirmados: puntualesConCliente.filter(levanteConfirmado).length,
       total: puntualesConCliente.length
     },
-    entregas: { hechos: entregasConDatos.filter(entregaCompleta).length, total: entregasConDatos.length }
+    entregas: {
+      hechos: entregasConDatos.filter(entregaHecha).length,
+      confirmados: entregasConDatos.filter(entregaCompleta).length,
+      total: entregasConDatos.length
+    }
   }
 }
 
@@ -82,8 +92,8 @@ function planillaVacia(data) {
   return !(hayLevantes || hayPuntuales || hayEntregas || hayDevoluciones)
 }
 
-// Para el color de la tarjeta: en levantes y puntuales cuenta el tilde de oficina (confirmados);
-// en entregas sigue contando el OK del remito.
+// Para el color de la tarjeta cuenta lo que confirmó la oficina: en levantes y puntuales el tilde azul,
+// en entregas el OK del remito.
 function parteLista(p) {
   const listos = p.confirmados !== undefined ? p.confirmados : p.hechos
   return listos === p.total

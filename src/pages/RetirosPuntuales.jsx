@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { collection, doc, onSnapshot, query, where, orderBy, limit, updateDoc, deleteDoc, deleteField, setDoc } from 'firebase/firestore'
+import { collection, doc, onSnapshot, query, where, orderBy, limit, updateDoc, deleteDoc, deleteField, setDoc, runTransaction } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useAuth } from '../hooks/useAuth.jsx'
 import OrdenRetiroForm from '../components/OrdenRetiroForm.jsx'
@@ -26,6 +26,9 @@ const CAJA = { background: 'white', borderRadius: '12px', padding: '16px', margi
 const BTN = { padding: '12px 16px', borderRadius: '10px', border: 'none', fontSize: '15px', fontWeight: '600', cursor: 'pointer' }
 const BTN_CHICO = { padding: '9px 14px', borderRadius: '8px', border: 'none', fontSize: '14px', fontWeight: '600', cursor: 'pointer' }
 const CHIP = { display: 'inline-block', padding: '3px 9px', borderRadius: '999px', fontSize: '12px', fontWeight: '600', marginRight: '6px', marginBottom: '4px' }
+
+// Fila vacía de "Clientes puntuales" (la misma forma que en Planilla.jsx)
+const PUNTUAL_VACIO = { cliente: '', estPallets: '', estBultos: '', bultos: '', palletDesarmar: '', comChofer: '', comOficina: '', comCoord: '', spp: '', controlOk: false }
 
 const nombreOrden = o => o.destNombre || o.empresaRetiro || 'este retiro'
 const porFechaDeCarga = (a, b) => (b.creadoAt || 0) - (a.creadoAt || 0)
@@ -126,15 +129,40 @@ export default function RetirosPuntuales() {
     }
   }
 
-  // Saca la marca "Asignada a…" (la orden vuelve a poder traerse a una planilla).
-  // No borra la fila de la planilla del chofer: eso se hace a mano.
+  // Saca la orden de la planilla del chofer: vacía su fila en "Clientes puntuales" y le quita
+  // la marca "Asignada a…" (así se puede volver a traer). Se hace todo junto, o no se hace nada.
+  // Si el retiro ya tiene bultos, pallets o el ✓ de la oficina, no se borra: hay que verlo en la planilla.
   async function quitarAsignacion(o) {
     const a = o.asignada || {}
-    if (!window.confirm(`¿Quitar la orden de ${nombreOrden(o)} de la planilla de ${a.choferNombre || 'el chofer'}?\n\nOjo: la fila queda en la planilla del chofer. Borrala a mano si hace falta.`)) return
+    const quien = a.choferNombre || 'el chofer'
+    if (!window.confirm(`¿Sacar la orden de ${nombreOrden(o)} de la planilla de ${quien}?\n\nSe borra esa fila de su planilla y la orden queda sin asignar.`)) return
     try {
-      await updateDoc(doc(db, 'ordenesRetiro', o.id), { asignada: deleteField() })
-    } catch {
-      mostrarAviso('No se pudo cambiar. Revisá la conexión y probá de nuevo.')
+      await runTransaction(db, async tx => {
+        const refOrden = doc(db, 'ordenesRetiro', o.id)
+        const refPlanilla = a.fecha && a.choferId && a.turno
+          ? doc(db, 'planillas', a.fecha, 'choferes', `${a.choferId}_${a.turno}`)
+          : null
+        const snap = refPlanilla ? await tx.get(refPlanilla) : null
+        if (snap?.exists()) {
+          const puntuales = snap.data().clientesPuntuales || []
+          const i = puntuales.findIndex(l => l?.ordenRetiroId === o.id)
+          if (i >= 0) {
+            const fila = puntuales[i]
+            if (fila.controlOk || String(fila.bultos || '').trim() || String(fila.palletDesarmar || '').trim()) {
+              throw new Error('conDatos')
+            }
+            const nuevas = [...puntuales]
+            nuevas[i] = { ...PUNTUAL_VACIO }
+            tx.update(refPlanilla, { clientesPuntuales: nuevas })
+          }
+        }
+        tx.update(refOrden, { asignada: deleteField() })
+      })
+      mostrarAviso(`Listo: se sacó de la planilla de ${quien}.`)
+    } catch (e) {
+      mostrarAviso(e?.message === 'conDatos'
+        ? `No se sacó: en la planilla de ${quien} ese retiro ya tiene bultos, pallets o el ✓. Revisalo en la planilla.`
+        : 'No se pudo sacar. Revisá la conexión y probá de nuevo.')
     }
   }
 
@@ -339,7 +367,7 @@ function TarjetaPendiente({ o, onHecha, onAbrir, onQuitarAsignacion }) {
         )}
         {o.asignada && (
           <button type="button" onClick={() => onQuitarAsignacion(o)} style={{ ...BTN, flex: '1 1 110px', background: '#faf5ff', color: '#553c9a', border: '1px solid #d6bcfa' }}>
-            ↩️ Quitar asignación
+            ↩️ Sacar de la planilla
           </button>
         )}
       </div>

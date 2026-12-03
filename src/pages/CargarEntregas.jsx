@@ -7,6 +7,7 @@ import { fechaLocal } from '../utils/fechas'
 // ─────────────────────────────────────────────────────────────
 // Pantalla CARGAR ENTREGAS (rol "supervisor", ej: Maycol).
 // Pensada para el celular y para alguien con poco manejo de la compu:
+//   0) elige el día con las flechas ◀ ▶ (por defecto hoy)
 //   1) elige el turno (por defecto mañana)
 //   2) toca el chofer
 //   3) completa destinatario, remitente, bultos y remito → "Agregar"
@@ -19,9 +20,27 @@ const tieneValor = v => v !== undefined && v !== null && String(v).trim() !== ''
 const crearId = () => `e${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 const FORM_VACIO = { destinatario: '', remitente: '', bultos: '', remito: '' }
 
+// Suma (o resta) días a una fecha AAAA-MM-DD
+function sumarDias(fecha, dias) {
+  const [y, m, d] = fecha.split('-').map(Number)
+  return fechaLocal(new Date(y, m - 1, d + dias))
+}
+
+// "2026-12-03" -> "Hoy · Jueves 03/12"  (o "Mañana · ..." / "Ayer · ...")
+const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
+function fechaLinda(fecha) {
+  const [y, m, d] = fecha.split('-').map(Number)
+  const texto = `${DIAS[new Date(y, m - 1, d).getDay()]} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`
+  const hoy = fechaLocal()
+  if (fecha === hoy) return `Hoy · ${texto}`
+  if (fecha === sumarDias(hoy, 1)) return `Mañana · ${texto}`
+  if (fecha === sumarDias(hoy, -1)) return `Ayer · ${texto}`
+  return texto
+}
+
 export default function CargarEntregas() {
   const { usuario } = useAuth()
-  const fecha = fechaLocal() // siempre hoy
+  const [fecha, setFecha] = useState(fechaLocal()) // por defecto hoy, se cambia con las flechas
   const [turno, setTurno] = useState('mañana')
   const [choferId, setChoferId] = useState(null)
 
@@ -169,7 +188,9 @@ export default function CargarEntregas() {
         <div style={{ margin: '14px 0 2px', fontSize: '22px', fontWeight: '700', color: '#1a1a2e' }}>
           {chofer?.nombre || 'Chofer'}
         </div>
-        <div style={{ color: '#666', fontSize: '15px', marginBottom: '14px' }}>Hoy · Turno {turno}</div>
+        <div style={{ color: fecha === fechaLocal() ? '#666' : '#c05621', fontSize: '15px', fontWeight: fecha === fechaLocal() ? '400' : '700', marginBottom: '14px' }}>
+          {fechaLinda(fecha)} · Turno {turno}
+        </div>
 
         <div style={{ background: 'white', borderRadius: '12px', padding: '16px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)' }}>
           <div style={{ fontSize: '18px', fontWeight: '700', marginBottom: '12px' }}>Agregar entrega</div>
@@ -221,7 +242,29 @@ export default function CargarEntregas() {
   // ───────────── ELEGIR CHOFER ─────────────
   return (
     <div style={contenedor}>
-      <div style={{ fontSize: '22px', fontWeight: '700', color: '#1a1a2e', margin: '4px 0 12px' }}>Cargar entregas · Hoy</div>
+      <div style={{ fontSize: '22px', fontWeight: '700', color: '#1a1a2e', margin: '4px 0 12px' }}>Cargar entregas</div>
+
+      {/* Día: flechas para ir al día anterior / siguiente */}
+      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '8px' }}>
+        <button onClick={() => { setFecha(sumarDias(fecha, -1)); setAviso(null) }} style={estiloFlecha}>◀</button>
+        <div style={{
+          flex: 1, textAlign: 'center', fontSize: '17px', fontWeight: '700', padding: '12px 6px', borderRadius: '10px',
+          background: fecha === fechaLocal() ? 'white' : '#fffaf0',
+          border: fecha === fechaLocal() ? '1px solid #ccc' : '2px solid #dd6b20',
+          color: fecha === fechaLocal() ? '#1a1a2e' : '#c05621'
+        }}>
+          {fechaLinda(fecha)}
+        </div>
+        <button onClick={() => { setFecha(sumarDias(fecha, 1)); setAviso(null) }} style={estiloFlecha}>▶</button>
+      </div>
+      {fecha !== fechaLocal() && (
+        <button onClick={() => { setFecha(fechaLocal()); setAviso(null) }} style={{
+          display: 'block', width: '100%', padding: '12px', marginBottom: '8px', borderRadius: '10px',
+          border: '1px solid #dd6b20', background: 'white', color: '#c05621', fontSize: '16px', fontWeight: '700', cursor: 'pointer'
+        }}>
+          Volver a hoy
+        </button>
+      )}
 
       <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
         {['mañana', 'tarde'].map(t => (
@@ -251,6 +294,11 @@ export default function CargarEntregas() {
       {choferes.length === 0 && <div style={{ color: '#888' }}>No hay choferes para mostrar.</div>}
     </div>
   )
+}
+
+const estiloFlecha = {
+  width: '56px', padding: '12px 0', borderRadius: '10px', border: '1px solid #ccc',
+  background: 'white', color: '#1a1a2e', fontSize: '20px', fontWeight: '700', cursor: 'pointer', flexShrink: 0
 }
 
 function BotonGrande({ children, onClick, estilo, deshabilitado }) {

@@ -35,6 +35,7 @@ export default function Layout() {
   const navItems = [
     { path: '/', label: '🚚 Planillas', roles: ['admin', 'operador', 'coordinador', 'chofer'] },
     { path: '/seguimiento', label: '👀 Seguimiento', roles: ['supervisor', 'admin', 'operador', 'coordinador'] },
+    { path: '/cargar-entregas', label: '📦 Cargar entregas', roles: ['supervisor', 'admin'] },
     { path: '/pallets', label: '📦 Pallets a desarmar', roles: ['admin', 'operador', 'coordinador'] },
     { path: '/retiros-precargados', label: '📋 Retiros precargados', roles: ['admin', 'operador', 'coordinador'] },
     { path: '/retiros-puntuales', label: '📄 Retiros puntuales', roles: ['admin', 'coordinador'] },

@@ -1010,6 +1010,12 @@ export default function Planilla() {
               <div>{i===0&&<label style={LS}>Bultos</label>}<Campo seccion="entregas" i={i} campo="bultos" type="number" delay={3000} /></div>
               <div>{i===0&&<label style={LS}>N° remito</label>}<Campo seccion="entregas" i={i} campo="remito" delay={5000} /></div>
               <div>{i===0&&<label style={LS}>Comentarios</label>}<Campo seccion="entregas" i={i} campo="comentarios" delay={5000} /></div>
+              {/* Si la cargó un supervisor (pantalla "Cargar entregas"), se avisa para no cargarla dos veces */}
+              {e.cargadoPor && (
+                <div style={{ gridColumn:'1 / -1', order:99, fontSize:'11px', color:'#6b46c1', fontWeight:'600', marginTop:'-4px' }}>
+                  📱 Cargó {e.cargadoPor}
+                </div>
+              )}
               <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:'4px' }}>
                 {i===0&&<label style={{...LS, textAlign:'center', whiteSpace:'nowrap'}}>Chofer / Remito</label>}
                 <div style={{ display:'flex', gap:'4px', alignItems:'center' }}>

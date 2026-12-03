@@ -13,6 +13,7 @@ import Configuracion from './pages/Configuracion'
 import Seguimiento from './pages/Seguimiento'
 import Vehiculos from './pages/Vehiculos'
 import RetirosPuntuales from './pages/RetirosPuntuales'
+import CargarEntregas from './pages/CargarEntregas'
 import Layout from './components/Layout'
 
 function PrivateRoute({ children, roles }) {
@@ -50,6 +51,11 @@ export default function App() {
           <Route path="seguimiento" element={
             <PrivateRoute roles={['supervisor','admin','operador','coordinador']}>
               <Seguimiento />
+            </PrivateRoute>
+          } />
+          <Route path="cargar-entregas" element={
+            <PrivateRoute roles={['supervisor','admin']}>
+              <CargarEntregas />
             </PrivateRoute>
           } />
           <Route path="pallets" element={

@@ -107,6 +107,7 @@ const levanteVacio = () => ({ cliente:'', estPallets:'', estBultos:'', bultos:''
 //   comCoord = comentario del coordinador (lo escriben coordinador y admin; lo ven todos, también el chofer)
 //   spp      = SPP (lo escriben coordinador y admin; lo ve la oficina, NO el chofer)
 //   ordenRetiroId, ordenDir, ordenMaps = si vino de una orden de "Retiros puntuales" (para el botón "Cómo llegar")
+//   ordenDest, ordenObs = destinatario y observaciones de la orden (los ve el chofer)
 const puntualVacio = () => ({ cliente:'', estPallets:'', estBultos:'', bultos:'', palletDesarmar:'', comChofer:'', comOficina:'', comCoord:'', spp:'', controlOk:false })
 
 // ── Botón "Cómo llegar" (Google Maps o Waze) ──
@@ -130,6 +131,25 @@ function linksComoLlegar(l) {
     : busqueda ? `https://waze.com/ul?q=${busqueda}&navigate=yes` : ''
   return { google, waze }
 }
+// Destinatario y observaciones de la orden, para el chofer (se ven grandes porque son importantes)
+function InfoOrdenChofer({ l }) {
+  if (!l.ordenDest && !l.ordenObs) return null
+  return (
+    <>
+      {l.ordenDest && (
+        <div style={{ marginTop:'10px', padding:'10px 12px', background:'#f0fff4', border:'1px solid #9ae6b4', borderRadius:'8px', fontSize:'15px', color:'#22543d' }}>
+          👤 <strong>Destinatario:</strong> {l.ordenDest}
+        </div>
+      )}
+      {l.ordenObs && (
+        <div style={{ marginTop:'10px', padding:'10px 12px', background:'#fffaf0', border:'2px solid #f6ad55', borderRadius:'8px', fontSize:'15px', color:'#7b341e' }}>
+          ⚠️ <strong>Observaciones:</strong> {l.ordenObs}
+        </div>
+      )}
+    </>
+  )
+}
+
 function BotonComoLlegar({ l }) {
   const [abierto, setAbierto] = useState(false)
   const { google, waze } = linksComoLlegar(l)
@@ -610,7 +630,9 @@ export default function Planilla() {
       spp: o.spp || '',
       ordenRetiroId: o.id,
       ordenDir: o.dirRetiro || '',                 // no se muestra: es para el botón "Cómo llegar"
-      ordenMaps: o.mapsLink || ''
+      ordenMaps: o.mapsLink || '',
+      ordenDest: [o.destNombre, o.destLocalidad].filter(Boolean).join(' · '),
+      ordenObs: o.destObs || ''
     }
     const puntuales = datos.current.clientesPuntuales
     const vacia = puntuales.findIndex(l => !l.cliente || !l.cliente.trim())
@@ -925,6 +947,7 @@ export default function Planilla() {
           </div>
         )}
 
+        {seccion === 'clientesPuntuales' && <InfoOrdenChofer l={l} />}
         {seccion === 'clientesPuntuales' && l.comCoord && (
           <div style={{ marginTop:'10px', padding:'10px 12px', background:'#faf5ff', border:'1px solid #d6bcfa', borderRadius:'8px', fontSize:'15px', color:'#44337a' }}>
             📝 <strong>Coordinador:</strong> {l.comCoord}
@@ -1176,6 +1199,12 @@ export default function Planilla() {
                     ? <div style={{ flex:1 }}><Campo seccion="clientesPuntuales" i={i} campo="comCoord" delay={5000} placeholder="Ej: mercadería a retirar" /></div>
                     : <span style={{ fontSize:'15px', color:'#1a1a2e' }}>{l.comCoord || '—'}</span>}
                 </div>
+                {(l.ordenDest || l.ordenObs) && (
+                  <div style={{ flexBasis:'100%', display:'flex', gap:'6px 16px', flexWrap:'wrap', fontSize:'14px' }}>
+                    {l.ordenDest && <span style={{ color:'#22543d' }}>👤 <strong>Destinatario:</strong> {l.ordenDest}</span>}
+                    {l.ordenObs && <span style={{ color:'#7b341e' }}>⚠️ <strong>Observaciones:</strong> {l.ordenObs}</span>}
+                  </div>
+                )}
                 {l.ordenRetiroId && (
                   <div style={{ flexBasis:'100%', fontSize:'12px', color:'#2b6cb0' }}>
                     📄 Orden de retiro — {l.controlOk ? 'marcada como hecha en Retiros puntuales' : 'al ponerle el ✓ se marca como hecha en Retiros puntuales'}
@@ -1237,8 +1266,9 @@ export default function Planilla() {
             {puntualesChofer.map(l => (
               <div key={l._i}>
                 <FilaLevante l={l} i={l._i} seccion="clientesPuntuales" clienteEditable={false} oficina={false} />
-                {(l.comCoord || l.ordenDir || l.ordenMaps) && (
+                {(l.comCoord || l.ordenDir || l.ordenMaps || l.ordenDest || l.ordenObs) && (
                   <div style={{ background:'#faf5ff', border:'1px solid #d6bcfa', borderRadius:'8px', padding:'8px 12px', margin:'-2px 0 14px', maxWidth:'480px' }}>
+                    <InfoOrdenChofer l={l} />
                     {l.comCoord && <div style={{ fontSize:'14px', color:'#44337a' }}>📝 <strong>Coordinador:</strong> {l.comCoord}</div>}
                     <BotonComoLlegar l={l} />
                   </div>

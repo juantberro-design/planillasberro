@@ -55,7 +55,9 @@ const esperarDibujo = () => new Promise(r => requestAnimationFrame(() => request
 
 // orden: la orden a editar (o nada para una nueva). cotizacion: para precargar una orden nueva.
 // onCambios(true/false): avisa si quedaron cambios sin guardar.
-export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios, onNueva }) {
+// bloqueada: si trae un texto, la orden no se puede cambiar (la sucursal, con una orden hecha o asignada):
+// se muestra el texto, no se guarda nada y solo se puede sacar el PDF.
+export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios, onNueva, bloqueada = '' }) {
   const [campos, setCampos] = useState(() => camposIniciales(orden, cotizacion))
   const [ordenId, setOrdenId] = useState(orden?.id || null)
   const cotizacionId = orden ? (orden.cotizacionId || '') : (cotizacion?.id || '')
@@ -81,28 +83,33 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
   }
 
   function cambiar(campo, valor) {
+    if (bloqueada) return   // orden que no se puede cambiar: los campos quedan como están
     setCampos(c => ({ ...c, [campo]: valor }))
     setMensaje(null)
     marcarCambios(true)
   }
 
   function cambiarArticulo(i, valor) {
+    if (bloqueada) return   // orden que no se puede cambiar: los campos quedan como están
     setCampos(c => ({ ...c, articulos: c.articulos.map((a, j) => (j === i ? valor : a)) }))
     setMensaje(null)
     marcarCambios(true)
   }
 
   function agregarArticulo() {
+    if (bloqueada) return   // orden que no se puede cambiar: los campos quedan como están
     setCampos(c => ({ ...c, articulos: [...c.articulos, ''] }))
   }
 
   function quitarArticulo(i) {
+    if (bloqueada) return   // orden que no se puede cambiar: los campos quedan como están
     setCampos(c => (c.articulos.length > 1 ? { ...c, articulos: c.articulos.filter((_, j) => j !== i) } : { ...c, articulos: [''] }))
     marcarCambios(true)
   }
 
   // "A coordinar" y "Pronto" se prenden y se apagan; apagados, vuelve a la fecha
   function elegirModoFecha(modo) {
+    if (bloqueada) return   // orden que no se puede cambiar: los campos quedan como están
     setCampos(c => ({ ...c, fechaModo: c.fechaModo === modo ? 'fecha' : modo, fecha: c.fecha || hoyLocal() }))
     setMensaje(null)
     marcarCambios(true)
@@ -120,6 +127,7 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
 
   // Guarda la orden (nueva o cambios). Devuelve true si salió bien.
   async function guardar() {
+    if (bloqueada) return true   // no se puede cambiar: el PDF sale con lo que ya estaba guardado
     const datos = {
       ...campos,
       fecha: campos.fechaModo === 'fecha' ? campos.fecha : '',
@@ -238,7 +246,12 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
 
   return (
     <div>
-      {orden && (
+      {bloqueada && (
+        <div style={{ ...CAJA, background: '#fff5f5', border: '1px solid #feb2b2', fontSize: '15px', color: '#c53030' }}>
+          🔒 {bloqueada}
+        </div>
+      )}
+      {orden && !bloqueada && (
         <div style={{ ...CAJA, background: '#fffaf0', border: '1px solid #fbd38d', fontSize: '14px', color: '#744210' }}>
           ✏️ Estás editando la orden de <b>{orden.destNombre || orden.empresaRetiro || 'este retiro'}</b>. Al guardar, se actualiza.
           {orden.hecho && ' Ya está marcada como hecha.'}
@@ -337,10 +350,12 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
       )}
 
       <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '14px' }}>
-        <button type="button" onClick={botonGuardar} disabled={!!ocupado}
-          style={{ ...BTN, flex: '1 1 150px', background: '#1a1a2e', color: 'white', opacity: ocupado ? 0.6 : 1 }}>
-          {ocupado === 'guardar' ? 'Guardando...' : '💾 Guardar'}
-        </button>
+        {!bloqueada && (
+          <button type="button" onClick={botonGuardar} disabled={!!ocupado}
+            style={{ ...BTN, flex: '1 1 150px', background: '#1a1a2e', color: 'white', opacity: ocupado ? 0.6 : 1 }}>
+            {ocupado === 'guardar' ? 'Guardando...' : '💾 Guardar'}
+          </button>
+        )}
         <button type="button" onClick={botonDescargar} disabled={!!ocupado}
           style={{ ...BTN, flex: '1 1 150px', background: '#124B99', color: 'white', opacity: ocupado ? 0.6 : 1 }}>
           {ocupado === 'pdf' ? 'Armando el PDF...' : '⬇️ Descargar PDF'}

@@ -29,6 +29,20 @@ export async function armarPDF(hoja) {
   return pdf
 }
 
+// Abre el PDF en la pestaña "ventana" (abierta antes, al tocar el botón) con la ventana de impresión lista.
+// Si el navegador no dejó abrir la pestaña, descarga el PDF. Devuelve false en ese caso.
+export function imprimirPDF(pdf, ventana, nombre) {
+  if (!ventana || ventana.closed) {
+    pdf.save(nombre)
+    return false
+  }
+  pdf.autoPrint()
+  const url = URL.createObjectURL(pdf.output('blob'))
+  ventana.location.href = url
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+  return true
+}
+
 // "Retiro_2026-12-01_Jose_Perez.pdf"
 export function nombreArchivo(destNombre) {
   const dest = (destNombre || 'destinatario').trim().replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, '_') || 'destinatario'

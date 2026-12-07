@@ -29,6 +29,8 @@ function Inicio() {
   const { usuario } = useAuth()
   if (usuario?.rol === 'supervisor') return <Navigate to="/seguimiento" replace />
   if (usuario?.rol === 'mantenimiento') return <Navigate to="/vehiculos" replace />
+  // La sucursal (ej. Salto) solo usa Retiros puntuales
+  if (usuario?.rol === 'sucursal') return <Navigate to="/retiros-puntuales" replace />
   return <Dashboard />
 }
 
@@ -94,7 +96,7 @@ export default function App() {
             </PrivateRoute>
           } />
           <Route path="retiros-puntuales" element={
-            <PrivateRoute roles={['admin','coordinador']}>
+            <PrivateRoute roles={['admin','coordinador','sucursal']}>
               <RetirosPuntuales />
             </PrivateRoute>
           } />

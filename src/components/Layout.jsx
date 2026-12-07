@@ -13,19 +13,21 @@ export default function Layout() {
   const [pendientesRetiros, setPendientesRetiros] = useState(0)
 
   // Globito rojo de "Retiros puntuales": cuenta en vivo las órdenes sin marcar "Ya se hizo".
-  // Solo para admin y coordinador (los únicos que pueden leer esa colección).
+  // Admin y coordinador cuentan todas; la sucursal (ej. Salto) cuenta solo las que cargó ella.
   useEffect(() => {
-    if (!['admin', 'coordinador'].includes(usuario?.rol)) {
+    if (!['admin', 'coordinador', 'sucursal'].includes(usuario?.rol)) {
       setPendientesRetiros(0)
       return
     }
-    const q = query(collection(db, 'ordenesRetiro'), where('hecho', '==', false))
+    const q = usuario.rol === 'sucursal'
+      ? query(collection(db, 'ordenesRetiro'), where('hecho', '==', false), where('creadoPor', '==', usuario.uid))
+      : query(collection(db, 'ordenesRetiro'), where('hecho', '==', false))
     const desuscribir = onSnapshot(q,
       snap => setPendientesRetiros(snap.size),
       () => setPendientesRetiros(0) // si falla, simplemente no se muestra el globito
     )
     return () => desuscribir()
-  }, [usuario?.rol])
+  }, [usuario?.rol, usuario?.uid])
 
   async function cerrarSesion() {
     await signOut(auth)
@@ -38,7 +40,7 @@ export default function Layout() {
     { path: '/cargar-entregas', label: '📦 Cargar entregas', roles: ['supervisor', 'admin'] },
     { path: '/pallets', label: '📦 Pallets a desarmar', roles: ['admin', 'operador', 'coordinador'] },
     { path: '/retiros-precargados', label: '📋 Retiros precargados', roles: ['admin', 'operador', 'coordinador'] },
-    { path: '/retiros-puntuales', label: '📄 Retiros puntuales', roles: ['admin', 'coordinador'] },
+    { path: '/retiros-puntuales', label: '📄 Retiros puntuales', roles: ['admin', 'coordinador', 'sucursal'] },
     { path: '/informes', label: '📊 Informes', roles: ['admin', 'operador', 'coordinador'] },
     { path: '/vehiculos', label: '🚐 Camionetas', roles: ['admin', 'coordinador', 'mantenimiento'] },
     { path: '/admin', label: '⚙️ Admin', roles: ['admin'] },

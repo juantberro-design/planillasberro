@@ -6,12 +6,16 @@ import OrdenRetiroForm from '../components/OrdenRetiroForm.jsx'
 import CotizadorRetiro from '../components/CotizadorRetiro.jsx'
 import {
   ordenarPendientes, etiquetaCuando, textoFechaOrden, linkMapa, fmtPeso, fmtMin,
-  momentoTexto, normalizar, valoresDe, PERSONAL, fechaDM
+  momentoTexto, normalizar, valoresDe, PERSONAL, fechaDM, urlUbicacion
 } from '../utils/cotizador'
+import OrdenRetiroHoja from '../components/OrdenRetiroHoja.jsx'
+import { qrDeTexto, armarPDF, imprimirPDF, nombreArchivo } from '../utils/pdfOrden'
 
 // Retiros puntuales (solo admin y coordinador): órdenes de retiro y cotizador.
 // Reemplaza al "Sistema de retiros", que era un archivo HTML aparte.
 // Pestañas: Pendientes · Documento · Cotizar · Historial · Configurar (solo el admin).
+// La sucursal (ej. Salto) también entra: ve solo sus órdenes y no las marca como hechas.
+// Puede cambiar o borrar una orden suya mientras esté pendiente y no esté en la planilla de un chofer.
 //
 // Colecciones:
 //  "ordenesRetiro": las órdenes (ver OrdenRetiroForm.jsx). Pendientes = las que tienen hecho: false.
@@ -36,6 +40,7 @@ const porFechaDeCarga = (a, b) => (b.creadoAt || 0) - (a.creadoAt || 0)
 export default function RetirosPuntuales() {
   const { usuario } = useAuth()
   const esAdmin = usuario?.rol === 'admin'
+  const esSucursal = usuario?.rol === 'sucursal'
   const [pestania, setPestania] = useState('pendientes')
   const [config, setConfig] = useState(undefined)        // undefined = cargando, null = nunca se guardó
   const [pendientes, setPendientes] = useState(null)
@@ -54,14 +59,19 @@ export default function RetirosPuntuales() {
   const timerAviso = useRef(null)
 
   useEffect(() => {
+    if (!usuario?.uid) return
     const fallo = () => setError('No se pudieron cargar los retiros puntuales. Revisá la conexión y recargá la página.')
+    // La sucursal ve solo las pendientes que cargó ella; admin y coordinador ven todas
+    const consultaPendientes = esSucursal
+      ? query(collection(db, 'ordenesRetiro'), where('hecho', '==', false), where('creadoPor', '==', usuario.uid))
+      : query(collection(db, 'ordenesRetiro'), where('hecho', '==', false))
     const cortar = [
       onSnapshot(doc(db, 'valoresCotizador', 'actuales'), s => setConfig(s.exists() ? s.data() : null), fallo),
-      onSnapshot(query(collection(db, 'ordenesRetiro'), where('hecho', '==', false)),
+      onSnapshot(consultaPendientes,
         s => setPendientes(s.docs.map(d => ({ id: d.id, ...d.data() }))), fallo)
     ]
     return () => cortar.forEach(f => f())
-  }, [])
+  }, [esSucursal, usuario?.uid])
 
   useEffect(() => {
     if (!usuario?.uid) return
@@ -221,6 +231,7 @@ export default function RetirosPuntuales() {
       {pestania === 'pendientes' && (
         <Pendientes
           pendientes={pendientes}
+          esSucursal={esSucursal}
           onNueva={() => abrirEnDocumento({})}
           onHecha={marcarHecha}
           onAbrir={o => abrirEnDocumento({ orden: o })}
@@ -235,6 +246,7 @@ export default function RetirosPuntuales() {
           usuario={usuario}
           orden={formOrden.orden}
           cotizacion={formOrden.cotizacion}
+          bloqueada={esSucursal ? motivoBloqueo(formOrden.orden) : ''}
           onCambios={v => { cambiosOrden.current = v }}
           onNueva={() => abrirEnDocumento({})}
         />
@@ -267,7 +279,7 @@ export default function RetirosPuntuales() {
           <input value={buscar} onChange={e => setBuscar(e.target.value)} style={{ ...IS, marginBottom: '12px' }}
             placeholder={subHistorial === 'documentos' ? '🔍 Buscar por destinatario, localidad o empresa…' : '🔍 Buscar por cliente o localidad…'} />
           {subHistorial === 'documentos'
-            ? <HistorialOrdenes ordenes={ordenes} buscar={buscar} onAbrir={o => abrirEnDocumento({ orden: o })} onHecha={marcarHecha} onPendiente={o => volverAPendiente(o)} onBorrar={borrarOrden} />
+            ? <HistorialOrdenes ordenes={ordenes} buscar={buscar} esSucursal={esSucursal} onAbrir={o => abrirEnDocumento({ orden: o })} onHecha={marcarHecha} onPendiente={o => volverAPendiente(o)} onBorrar={borrarOrden} />
             : <HistorialCotizaciones cotizaciones={cotizaciones} ordenes={ordenes} buscar={buscar} onOrden={c => abrirEnDocumento({ cotizacion: c })} onEditar={c => abrirEnCotizar({ cotizacion: c })} onBorrar={borrarCotizacion} />}
           {esAdmin && ((subHistorial === 'documentos' ? ordenes : cotizaciones)?.length || 0) >= cantidad && (
             <button type="button" onClick={() => setCantidad(c => c + CANTIDAD_HISTORIAL)}
@@ -297,7 +309,16 @@ export default function RetirosPuntuales() {
 }
 
 // ── Lista de órdenes que falta hacer ──
-function Pendientes({ pendientes, onNueva, onHecha, onAbrir, onQuitarAsignacion }) {
+// La sucursal no puede cambiar una orden que ya se hizo o que ya está en la planilla de un chofer.
+// Devuelve el motivo para mostrarle ('' si la puede cambiar).
+function motivoBloqueo(o) {
+  if (!o) return ''
+  if (o.hecho) return 'Esta orden ya se hizo, así que no se puede cambiar. Podés descargarla o imprimirla.'
+  if (o.asignada) return 'Esta orden ya está en la planilla de un chofer, así que no se puede cambiar. Si hay que corregir algo, avisale a la oficina.'
+  return ''
+}
+
+function Pendientes({ pendientes, esSucursal, onNueva, onHecha, onAbrir, onQuitarAsignacion }) {
   if (pendientes === null) return <div style={{ padding: '30px', textAlign: 'center', color: '#888' }}>Cargando…</div>
   const lista = ordenarPendientes(pendientes)
   return (
@@ -309,12 +330,12 @@ function Pendientes({ pendientes, onNueva, onHecha, onAbrir, onQuitarAsignacion 
         <div style={{ ...CAJA, textAlign: 'center', color: '#666', padding: '30px 16px' }}>
           No hay órdenes pendientes. 🎉
         </div>
-      ) : lista.map(o => <TarjetaPendiente key={o.id} o={o} onHecha={onHecha} onAbrir={onAbrir} onQuitarAsignacion={onQuitarAsignacion} />)}
+      ) : lista.map(o => <TarjetaPendiente key={o.id} o={o} esSucursal={esSucursal} onHecha={onHecha} onAbrir={onAbrir} onQuitarAsignacion={onQuitarAsignacion} />)}
     </div>
   )
 }
 
-function TarjetaPendiente({ o, onHecha, onAbrir, onQuitarAsignacion }) {
+function TarjetaPendiente({ o, esSucursal, onHecha, onAbrir, onQuitarAsignacion }) {
   const cuando = etiquetaCuando(o)
   const mapa = linkMapa(o)
   const [marcando, setMarcando] = useState(false)
@@ -322,6 +343,32 @@ function TarjetaPendiente({ o, onHecha, onAbrir, onQuitarAsignacion }) {
     setMarcando(true)
     await onHecha(o)
     setMarcando(false)
+  }
+
+  // ── Imprimir: arma la hoja escondida, le saca el PDF y lo abre en otra pestaña para imprimir ──
+  const [qrImprimir, setQrImprimir] = useState(null)   // mientras tiene algo, la hoja escondida está armada
+  const [imprimiendo, setImprimiendo] = useState(false)
+  const [avisoImprimir, setAvisoImprimir] = useState(null)   // { tipo: 'ok' | 'error', texto }
+  const hojaRef = useRef(null)
+  async function imprimir() {
+    setAvisoImprimir(null)
+    setImprimiendo(true)
+    // La pestaña se abre ya, al tocar el botón; si se abre después, el navegador la bloquea
+    const ventana = window.open('', '_blank')
+    if (ventana) ventana.document.write('<p style="font-family:Arial;padding:30px;font-size:18px">Armando la orden de retiro…</p>')
+    try {
+      setQrImprimir(await qrDeTexto(urlUbicacion(o)))
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 50))))
+      const pdf = await armarPDF(hojaRef.current)
+      if (!imprimirPDF(pdf, ventana, nombreArchivo(o.destNombre))) {
+        setAvisoImprimir({ tipo: 'ok', texto: 'No se pudo abrir otra pestaña, así que el PDF se descargó. Abrilo e imprimilo desde ahí.' })
+      }
+    } catch {
+      if (ventana) ventana.close()
+      setAvisoImprimir({ tipo: 'error', texto: 'No se pudo armar el PDF. Actualizá la página (F5) y probá de nuevo.' })
+    }
+    setQrImprimir(null)
+    setImprimiendo(false)
   }
   return (
     <div style={{ ...CAJA, borderLeft: `5px solid ${cuando.color}` }}>
@@ -352,12 +399,18 @@ function TarjetaPendiente({ o, onHecha, onAbrir, onQuitarAsignacion }) {
         Cargada por {o.generadoPor || o.creadoPorNombre || '—'}{o.creadoAt ? ` el ${momentoTexto(o.creadoAt)}` : ''}
       </div>
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '12px' }}>
-        <button type="button" onClick={hecha} disabled={marcando}
-          style={{ ...BTN, flex: '2 1 160px', background: '#38a169', color: 'white', opacity: marcando ? 0.6 : 1 }}>
-          {marcando ? 'Marcando…' : '✓ Ya se hizo'}
-        </button>
+        {!esSucursal && (
+          <button type="button" onClick={hecha} disabled={marcando}
+            style={{ ...BTN, flex: '2 1 160px', background: '#38a169', color: 'white', opacity: marcando ? 0.6 : 1 }}>
+            {marcando ? 'Marcando…' : '✓ Ya se hizo'}
+          </button>
+        )}
         <button type="button" onClick={() => onAbrir(o)} style={{ ...BTN, flex: '1 1 110px', background: '#e2e8f0', color: '#333' }}>
           ✏️ Abrir
+        </button>
+        <button type="button" onClick={imprimir} disabled={imprimiendo}
+          style={{ ...BTN, flex: '1 1 110px', background: '#f7fafc', color: '#333', border: '1px solid #cbd5e0', opacity: imprimiendo ? 0.6 : 1 }}>
+          {imprimiendo ? 'Armando…' : '🖨️ Imprimir'}
         </button>
         {mapa && (
           <a href={mapa} target="_blank" rel="noopener noreferrer"
@@ -365,18 +418,29 @@ function TarjetaPendiente({ o, onHecha, onAbrir, onQuitarAsignacion }) {
             🗺️ Mapa
           </a>
         )}
-        {o.asignada && (
+        {o.asignada && !esSucursal && (
           <button type="button" onClick={() => onQuitarAsignacion(o)} style={{ ...BTN, flex: '1 1 110px', background: '#faf5ff', color: '#553c9a', border: '1px solid #d6bcfa' }}>
             ↩️ Sacar de la planilla
           </button>
         )}
       </div>
+      {avisoImprimir && (
+        <div style={{ fontSize: '14px', marginTop: '10px', color: avisoImprimir.tipo === 'error' ? '#c53030' : '#2f855a' }}>
+          {avisoImprimir.texto}
+        </div>
+      )}
+      {qrImprimir && (
+        // La hoja para el PDF, fuera de la pantalla (no se ve, pero se puede "fotografiar")
+        <div style={{ position: 'fixed', left: '-10000px', top: 0, width: '595px' }} aria-hidden="true">
+          <OrdenRetiroHoja ref={hojaRef} orden={o} qr={qrImprimir} />
+        </div>
+      )}
     </div>
   )
 }
 
 // ── Historial: órdenes (documentos) ──
-function HistorialOrdenes({ ordenes, buscar, onAbrir, onHecha, onPendiente, onBorrar }) {
+function HistorialOrdenes({ ordenes, buscar, esSucursal, onAbrir, onHecha, onPendiente, onBorrar }) {
   if (ordenes === null) return <div style={{ padding: '30px', textAlign: 'center', color: '#888' }}>Cargando…</div>
   const q = normalizar(buscar.trim())
   const lista = q ? ordenes.filter(o => normalizar(`${o.destNombre} ${o.destLocalidad} ${o.empresaRetiro}`).includes(q)) : ordenes
@@ -406,10 +470,12 @@ function HistorialOrdenes({ ordenes, buscar, onAbrir, onHecha, onPendiente, onBo
       </div>
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
         <button type="button" onClick={() => onAbrir(o)} style={{ ...BTN_CHICO, background: '#e2e8f0', color: '#333' }}>✏️ Abrir</button>
-        {o.hecho
+        {!esSucursal && (o.hecho
           ? <button type="button" onClick={() => onPendiente(o)} style={{ ...BTN_CHICO, background: '#fefcbf', color: '#744210' }}>↩️ Volver a pendiente</button>
-          : <button type="button" onClick={() => onHecha(o)} style={{ ...BTN_CHICO, background: '#38a169', color: 'white' }}>✓ Ya se hizo</button>}
-        <button type="button" onClick={() => onBorrar(o)} style={{ ...BTN_CHICO, background: '#fff5f5', color: '#c53030', border: '1px solid #feb2b2' }}>🗑️ Borrar</button>
+          : <button type="button" onClick={() => onHecha(o)} style={{ ...BTN_CHICO, background: '#38a169', color: 'white' }}>✓ Ya se hizo</button>)}
+        {(!esSucursal || !motivoBloqueo(o)) && (
+          <button type="button" onClick={() => onBorrar(o)} style={{ ...BTN_CHICO, background: '#fff5f5', color: '#c53030', border: '1px solid #feb2b2' }}>🗑️ Borrar</button>
+        )}
       </div>
     </div>
   ))

@@ -108,6 +108,8 @@ const levanteVacio = () => ({ cliente:'', estPallets:'', estBultos:'', bultos:''
 //   spp      = SPP (lo escriben coordinador y admin; lo ve la oficina, NO el chofer)
 //   ordenRetiroId, ordenDir, ordenMaps = si vino de una orden de "Retiros puntuales" (para el botón "Cómo llegar")
 //   ordenDest, ordenObs = destinatario y observaciones de la orden (los ve el chofer)
+//   presupuestoEnSistema = la orden dice «Presupuestado en sistema»: en SPP se muestra eso y no se escribe
+//                          (se cambia desde la orden, en Retiros puntuales, y se pasa solo a esta fila)
 const puntualVacio = () => ({ cliente:'', estPallets:'', estBultos:'', bultos:'', palletDesarmar:'', comChofer:'', comOficina:'', comCoord:'', spp:'', controlOk:false })
 
 // ── Botón "Cómo llegar" (Google Maps o Waze) ──
@@ -628,6 +630,7 @@ export default function Planilla() {
       cliente: o.empresaRetiro || o.destNombre || 'Retiro puntual',
       comCoord: (o.articulos || []).join(', '),   // la mercadería que hay que retirar
       spp: o.spp || '',
+      presupuestoEnSistema: !!o.presupuestoEnSistema,
       ordenRetiroId: o.id,
       ordenDir: o.dirRetiro || '',                 // no se muestra: es para el botón "Cómo llegar"
       ordenMaps: o.mapsLink || '',
@@ -1195,9 +1198,11 @@ export default function Planilla() {
               <div style={{ display:'flex', gap:'10px 16px', flexWrap:'wrap', alignItems:'center', background:'#faf5ff', border:'1px solid #d6bcfa', borderRadius:'8px', padding:'8px 12px', margin:'-2px 0 14px' }}>
                 <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
                   <span style={{ fontSize:'13px', fontWeight:'700', color:'#553c9a', whiteSpace:'nowrap' }}>💵 SPP</span>
-                  {puedeTraerOrden
-                    ? <div style={{ width:'120px' }}><Campo seccion="clientesPuntuales" i={i} campo="spp" delay={3000} placeholder="—" alSalir={() => sincronizarSpp(i)} /></div>
-                    : <span style={{ fontSize:'15px', fontWeight:'700', color:'#1a1a2e' }}>{l.spp || '—'}</span>}
+                  {l.presupuestoEnSistema
+                    ? <span style={{ fontSize:'15px', fontWeight:'700', color:'#1a1a2e' }}>Presupuestado en sistema</span>
+                    : puedeTraerOrden
+                      ? <div style={{ width:'120px' }}><Campo seccion="clientesPuntuales" i={i} campo="spp" delay={3000} placeholder="—" alSalir={() => sincronizarSpp(i)} /></div>
+                      : <span style={{ fontSize:'15px', fontWeight:'700', color:'#1a1a2e' }}>{l.spp || '—'}</span>}
                 </div>
                 <div style={{ display:'flex', alignItems:'center', gap:'8px', flex:'1 1 280px', minWidth:0 }}>
                   <span style={{ fontSize:'13px', fontWeight:'700', color:'#553c9a', whiteSpace:'nowrap' }}>📝 Com. coordinador</span>

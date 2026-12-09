@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { collection, addDoc, updateDoc, doc } from 'firebase/firestore'
+import { collection, addDoc, updateDoc, doc, runTransaction } from 'firebase/firestore'
 import { db } from '../firebase'
 import OrdenRetiroHoja from './OrdenRetiroHoja.jsx'
 import { esLinkMaps, urlUbicacion, fmtPeso } from '../utils/cotizador'
@@ -12,6 +12,9 @@ import { hoyLocal } from '../utils/fechas'
 // Colección "ordenesRetiro":
 //   fechaModo: 'fecha' | 'coordinar' | 'pronto', fecha: AAAA-MM-DD (solo con 'fecha')
 //   formaPago, spp, articulos: [texto], empresaRetiro, dirRetiro, mapsLink,
+//   presupuestoEnSistema: true si se tocó «Presupuestado en sistema». Ahí no se muestran la forma
+//     de pago ni el SPP (quedan guardados por si se apaga): el documento dice "Hay un presupuesto en sistema"
+//     y la planilla del chofer, en SPP, "Presupuestado en sistema".
 //   destNombre, destLocalidad, destDir, destObs,
 //   cotizacionId: la cotización de la que salió ('' si no salió de una), generadoPor: nombre de quien la hizo,
 //   hecho: true cuando alguien marca "Ya se hizo" (más hechoAt y hechoPorNombre),
@@ -26,7 +29,7 @@ const FILA = { display: 'flex', gap: '12px', flexWrap: 'wrap', marginBottom: '12
 const COL = { flex: '1 1 220px', minWidth: 0 }
 
 const CAMPOS_VACIOS = {
-  fechaModo: 'fecha', fecha: '', formaPago: '', spp: '', articulos: [''],
+  fechaModo: 'fecha', fecha: '', formaPago: '', spp: '', presupuestoEnSistema: false, articulos: [''],
   empresaRetiro: '', dirRetiro: '', mapsLink: '',
   destNombre: '', destLocalidad: '', destDir: '', destObs: ''
 }
@@ -53,6 +56,30 @@ function camposIniciales(orden, cotizacion) {
 
 const esperarDibujo = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 50))))
 
+// Si la orden ya está en la planilla de un chofer, le pasa a su fila de "Clientes puntuales" la marca
+// «Presupuestado en sistema» y el SPP de la orden, así la planilla muestra lo mismo que el documento.
+// Lee la orden recién guardada, porque la pudieron haber asignado mientras estaba abierta.
+async function pasarPresupuestoALaPlanilla(ordenId) {
+  await runTransaction(db, async tx => {
+    const snapOrden = await tx.get(doc(db, 'ordenesRetiro', ordenId))
+    const o = snapOrden.exists() ? snapOrden.data() : null
+    const a = o?.asignada
+    if (!a?.fecha || !a?.choferId || !a?.turno) return   // no está en ninguna planilla
+    const refPlanilla = doc(db, 'planillas', a.fecha, 'choferes', `${a.choferId}_${a.turno}`)
+    const snapPlanilla = await tx.get(refPlanilla)
+    if (!snapPlanilla.exists()) return
+    const puntuales = snapPlanilla.data().clientesPuntuales || []
+    const i = puntuales.findIndex(l => l?.ordenRetiroId === ordenId)
+    if (i < 0) return
+    const presupuesto = !!o.presupuestoEnSistema
+    const spp = o.spp || ''
+    if (!!puntuales[i].presupuestoEnSistema === presupuesto && (puntuales[i].spp || '') === spp) return   // ya está igual
+    const nuevas = [...puntuales]
+    nuevas[i] = { ...puntuales[i], presupuestoEnSistema: presupuesto, spp }
+    tx.update(refPlanilla, { clientesPuntuales: nuevas })
+  })
+}
+
 // orden: la orden a editar (o nada para una nueva). cotizacion: para precargar una orden nueva.
 // onCambios(true/false): avisa si quedaron cambios sin guardar.
 // bloqueada: si trae un texto, la orden no se puede cambiar (la sucursal, con una orden hecha o asignada):
@@ -67,6 +94,11 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
   const [vistaPrevia, setVistaPrevia] = useState(false)
   const [qr, setQr] = useState({ url: '', img: null })
   const hojaRef = useRef(null)
+  // «Presupuestado en sistema» tal como quedó guardado en la orden: si al guardar cambió, se pasa a la planilla
+  const presupuestoGuardado = useRef(!!orden?.presupuestoEnSistema)
+  const [avisoPlanilla, setAvisoPlanilla] = useState('')
+  // Solo admin y coordinador tocan las planillas (la sucursal no puede cambiar una orden que ya está en una)
+  const tocaPlanillas = usuario?.rol === 'admin' || usuario?.rol === 'coordinador'
   const ubicacion = urlUbicacion(campos)
   const compartir = puedeCompartirArchivos()
 
@@ -149,11 +181,26 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
         setOrdenId(ref.id)
       }
       marcarCambios(false)
-      return true
     } catch {
       setMensaje({ tipo: 'error', texto: 'No se pudo guardar la orden. Revisá la conexión y probá de nuevo.' })
       return false
     }
+    // Si se prendió o apagó «Presupuestado en sistema» y la orden ya está en la planilla de un chofer,
+    // se cambia también ahí. Una orden nueva todavía no está en ninguna planilla.
+    const presupuesto = !!datos.presupuestoEnSistema
+    if (presupuesto === presupuestoGuardado.current) {
+      setAvisoPlanilla('')
+    } else {
+      try {
+        if (ordenId && tocaPlanillas) await pasarPresupuestoALaPlanilla(ordenId)
+        presupuestoGuardado.current = presupuesto
+        setAvisoPlanilla('')
+      } catch {
+        // La orden quedó guardada igual; al volver a guardar se intenta de nuevo
+        setAvisoPlanilla('La orden se guardó, pero no se pudo cambiar en la planilla del chofer. Revisá la conexión y tocá Guardar de nuevo.')
+      }
+    }
+    return true
   }
 
   async function botonGuardar() {
@@ -278,13 +325,28 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
       </div>
 
       <div style={CAJA}>
-        <div style={TITULO}>Pago</div>
-        <div style={{ marginBottom: '12px' }}>
-          <label style={LABEL}>Forma de pago</label>
-          <input value={campos.formaPago} onChange={e => cambiar('formaPago', e.target.value)} placeholder="ej. Contra entrega en Salto" style={IS} />
+        {/* «Presupuestado en sistema» se prende y se apaga (como «A coordinar»). Prendido, en vez de
+            la forma de pago y el SPP dice "Hay un presupuesto en sistema" (lo escrito queda guardado por si se apaga) */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '12px' }}>
+          <div style={{ ...TITULO, marginBottom: 0 }}>Pago</div>
+          <button type="button" onClick={() => cambiar('presupuestoEnSistema', !campos.presupuestoEnSistema)} style={botonModo(campos.presupuestoEnSistema)}>
+            {campos.presupuestoEnSistema ? '✓ Presupuestado en sistema' : 'Presupuestado en sistema'}
+          </button>
         </div>
-        <label style={LABEL}>SPP — costo de retiro ya cotizado</label>
-        <input value={campos.spp} onChange={e => cambiar('spp', e.target.value)} placeholder="ej. $48.000 + IVA" style={IS} />
+        {campos.presupuestoEnSistema ? (
+          <div style={{ padding: '14px 16px', borderRadius: '8px', background: '#ebf8ff', border: '1px solid #90cdf4', color: '#2a4365', fontSize: '16px', fontWeight: '700' }}>
+            Hay un presupuesto en sistema
+          </div>
+        ) : (
+          <>
+            <div style={{ marginBottom: '12px' }}>
+              <label style={LABEL}>Forma de pago</label>
+              <input value={campos.formaPago} onChange={e => cambiar('formaPago', e.target.value)} placeholder="ej. Contra entrega en Salto" style={IS} />
+            </div>
+            <label style={LABEL}>SPP — costo de retiro ya cotizado</label>
+            <input value={campos.spp} onChange={e => cambiar('spp', e.target.value)} placeholder="ej. $48.000 + IVA" style={IS} />
+          </>
+        )}
       </div>
 
       <div style={CAJA}>
@@ -346,6 +408,11 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
       {mensaje && (
         <div style={{ ...CAJA, fontSize: '15px', background: mensaje.tipo === 'ok' ? '#f0fff4' : '#fff5f5', color: mensaje.tipo === 'ok' ? '#22543d' : '#c53030', border: `1px solid ${mensaje.tipo === 'ok' ? '#9ae6b4' : '#feb2b2'}` }}>
           {mensaje.texto}
+        </div>
+      )}
+      {avisoPlanilla && (
+        <div style={{ ...CAJA, fontSize: '15px', background: '#fffaf0', color: '#744210', border: '1px solid #fbd38d' }}>
+          ⚠️ {avisoPlanilla}
         </div>
       )}
 

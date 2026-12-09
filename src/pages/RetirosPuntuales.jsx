@@ -390,7 +390,9 @@ function TarjetaPendiente({ o, esSucursal, onHecha, onAbrir, onQuitarAsignacion 
       {o.articulos?.length > 0 && (
         <div style={{ fontSize: '14px', color: '#333', marginTop: '4px', lineHeight: 1.4 }}>📦 {o.articulos.join(' · ')}</div>
       )}
-      {(o.formaPago || o.spp) && (
+      {o.presupuestoEnSistema ? (
+        <div style={{ fontSize: '13px', color: '#555', marginTop: '4px' }}>💳 Presupuestado en sistema</div>
+      ) : (o.formaPago || o.spp) && (
         <div style={{ fontSize: '13px', color: '#555', marginTop: '4px' }}>
           💳 {[o.formaPago, o.spp && `SPP ${o.spp}`].filter(Boolean).join(' · ')}
         </div>
@@ -454,7 +456,9 @@ function HistorialOrdenes({ ordenes, buscar, esSucursal, onAbrir, onHecha, onPen
           ? <span style={{ ...CHIP, color: '#22543d', background: '#c6f6d5' }}>✓ Hecha{o.hechoAt ? ` · ${momentoTexto(o.hechoAt)}` : ''}{o.hechoPorNombre ? ` por ${o.hechoPorNombre}` : ''}</span>
           : <span style={{ ...CHIP, color: '#744210', background: '#fefcbf' }}>🕐 Pendiente</span>}
         <span style={{ ...CHIP, color: '#2b6cb0', background: '#ebf8ff' }}>{textoFechaOrden(o) || '-'}</span>
-        {o.spp && <span style={{ ...CHIP, color: '#2b6cb0', background: '#ebf8ff' }}>SPP: {o.spp}</span>}
+        {o.presupuestoEnSistema
+          ? <span style={{ ...CHIP, color: '#2b6cb0', background: '#ebf8ff' }}>Presupuestado en sistema</span>
+          : o.spp && <span style={{ ...CHIP, color: '#2b6cb0', background: '#ebf8ff' }}>SPP: {o.spp}</span>}
       </div>
       <div style={{ fontSize: '17px', fontWeight: '700', color: '#1a1a2e', marginTop: '4px' }}>
         {o.destNombre || 'Sin nombre'}

@@ -41,10 +41,17 @@ const OrdenRetiroHoja = forwardRef(function OrdenRetiroHoja({ orden, qr }, ref) 
       </div>
 
       <div style={S.cajaPago}>
-        <div style={S.etiqueta}>Forma de pago</div>
-        <div style={S.valor}>{orden.formaPago || '-'}</div>
-        <div style={{ ...S.etiqueta, marginTop: '8px' }}>SPP</div>
-        <div style={S.valor}>{orden.spp || '-'}</div>
+        {orden.presupuestoEnSistema ? (
+          // «Presupuestado en sistema»: no van la forma de pago ni el SPP
+          <div style={{ ...S.valor, fontSize: '15px' }}>Hay un presupuesto en sistema</div>
+        ) : (
+          <>
+            <div style={S.etiqueta}>Forma de pago</div>
+            <div style={S.valor}>{orden.formaPago || '-'}</div>
+            <div style={{ ...S.etiqueta, marginTop: '8px' }}>SPP</div>
+            <div style={S.valor}>{orden.spp || '-'}</div>
+          </>
+        )}
       </div>
 
       <div style={S.seccion}>

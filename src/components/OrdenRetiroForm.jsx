@@ -15,6 +15,7 @@ import { hoyLocal } from '../utils/fechas'
 //   presupuestoEnSistema: true si se tocó «Presupuestado en sistema». Ahí no se muestran la forma
 //     de pago ni el SPP (quedan guardados por si se apaga): el documento dice "Hay un presupuesto en sistema"
 //     y la planilla del chofer, en SPP, "Presupuestado en sistema".
+//   presupuestoNombre: a nombre de quién está ese presupuesto (obligatorio si está prendido)
 //   destNombre, destLocalidad, destDir, destObs,
 //   cotizacionId: la cotización de la que salió ('' si no salió de una), generadoPor: nombre de quien la hizo,
 //   hecho: true cuando alguien marca "Ya se hizo" (más hechoAt y hechoPorNombre),
@@ -29,7 +30,7 @@ const FILA = { display: 'flex', gap: '12px', flexWrap: 'wrap', marginBottom: '12
 const COL = { flex: '1 1 220px', minWidth: 0 }
 
 const CAMPOS_VACIOS = {
-  fechaModo: 'fecha', fecha: '', formaPago: '', spp: '', presupuestoEnSistema: false, articulos: [''],
+  fechaModo: 'fecha', fecha: '', formaPago: '', spp: '', presupuestoEnSistema: false, presupuestoNombre: '', articulos: [''],
   empresaRetiro: '', dirRetiro: '', mapsLink: '',
   destNombre: '', destLocalidad: '', destDir: '', destObs: ''
 }
@@ -56,9 +57,13 @@ function camposIniciales(orden, cotizacion) {
 
 const esperarDibujo = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 50))))
 
+// Cómo está «Presupuestado en sistema» en una orden (prendido o no, y a nombre de quién),
+// para saber al guardar si cambió y hay que pasarlo a la planilla
+const clavePresupuesto = o => (o?.presupuestoEnSistema ? 'si|' + (o.presupuestoNombre || '').trim() : 'no')
+
 // Si la orden ya está en la planilla de un chofer, le pasa a su fila de "Clientes puntuales" la marca
-// «Presupuestado en sistema» y el SPP de la orden, así la planilla muestra lo mismo que el documento.
-// Lee la orden recién guardada, porque la pudieron haber asignado mientras estaba abierta.
+// «Presupuestado en sistema», a nombre de quién está y el SPP de la orden, así la planilla muestra lo mismo
+// que el documento. Lee la orden recién guardada, porque la pudieron haber asignado mientras estaba abierta.
 async function pasarPresupuestoALaPlanilla(ordenId) {
   await runTransaction(db, async tx => {
     const snapOrden = await tx.get(doc(db, 'ordenesRetiro', ordenId))
@@ -71,11 +76,14 @@ async function pasarPresupuestoALaPlanilla(ordenId) {
     const puntuales = snapPlanilla.data().clientesPuntuales || []
     const i = puntuales.findIndex(l => l?.ordenRetiroId === ordenId)
     if (i < 0) return
+    const fila = puntuales[i]
     const presupuesto = !!o.presupuestoEnSistema
+    const presupuestoNombre = o.presupuestoNombre || ''
     const spp = o.spp || ''
-    if (!!puntuales[i].presupuestoEnSistema === presupuesto && (puntuales[i].spp || '') === spp) return   // ya está igual
+    if (!!fila.presupuestoEnSistema === presupuesto && (fila.presupuestoNombre || '') === presupuestoNombre
+      && (fila.spp || '') === spp) return   // ya está igual
     const nuevas = [...puntuales]
-    nuevas[i] = { ...puntuales[i], presupuestoEnSistema: presupuesto, spp }
+    nuevas[i] = { ...fila, presupuestoEnSistema: presupuesto, presupuestoNombre, spp }
     tx.update(refPlanilla, { clientesPuntuales: nuevas })
   })
 }
@@ -94,8 +102,8 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
   const [vistaPrevia, setVistaPrevia] = useState(false)
   const [qr, setQr] = useState({ url: '', img: null })
   const hojaRef = useRef(null)
-  // «Presupuestado en sistema» tal como quedó guardado en la orden: si al guardar cambió, se pasa a la planilla
-  const presupuestoGuardado = useRef(!!orden?.presupuestoEnSistema)
+  // «Presupuestado en sistema» (y a nombre de quién) tal como quedó guardado: si al guardar cambió, se pasa a la planilla
+  const presupuestoGuardado = useRef(clavePresupuesto(orden))
   const [avisoPlanilla, setAvisoPlanilla] = useState('')
   // Solo admin y coordinador tocan las planillas (la sucursal no puede cambiar una orden que ya está en una)
   const tocaPlanillas = usuario?.rol === 'admin' || usuario?.rol === 'coordinador'
@@ -154,6 +162,9 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
     if (campos.fechaModo === 'fecha' && !campos.fecha) {
       return 'Poné la fecha del retiro, o tocá «A coordinar» o «Pronto».'
     }
+    if (campos.presupuestoEnSistema && !campos.presupuestoNombre.trim()) {
+      return 'Poné a nombre de quién está el presupuesto en sistema.'
+    }
     return ''
   }
 
@@ -165,6 +176,7 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
       fecha: campos.fechaModo === 'fecha' ? campos.fecha : '',
       articulos: campos.articulos.map(a => a.trim()).filter(Boolean),
       mapsLink: campos.mapsLink.trim(),
+      presupuestoNombre: campos.presupuestoNombre.trim(),
       cotizacionId,
       generadoPor
     }
@@ -185,9 +197,9 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
       setMensaje({ tipo: 'error', texto: 'No se pudo guardar la orden. Revisá la conexión y probá de nuevo.' })
       return false
     }
-    // Si se prendió o apagó «Presupuestado en sistema» y la orden ya está en la planilla de un chofer,
-    // se cambia también ahí. Una orden nueva todavía no está en ninguna planilla.
-    const presupuesto = !!datos.presupuestoEnSistema
+    // Si se prendió o apagó «Presupuestado en sistema», o cambió a nombre de quién está, y la orden ya está
+    // en la planilla de un chofer, se cambia también ahí. Una orden nueva todavía no está en ninguna planilla.
+    const presupuesto = clavePresupuesto(datos)
     if (presupuesto === presupuestoGuardado.current) {
       setAvisoPlanilla('')
     } else {
@@ -326,7 +338,8 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
 
       <div style={CAJA}>
         {/* «Presupuestado en sistema» se prende y se apaga (como «A coordinar»). Prendido, en vez de
-            la forma de pago y el SPP dice "Hay un presupuesto en sistema" (lo escrito queda guardado por si se apaga) */}
+            la forma de pago y el SPP dice "Hay un presupuesto en sistema" y hay que poner a nombre de quién está
+            (lo escrito queda guardado por si se apaga) */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '12px' }}>
           <div style={{ ...TITULO, marginBottom: 0 }}>Pago</div>
           <button type="button" onClick={() => cambiar('presupuestoEnSistema', !campos.presupuestoEnSistema)} style={botonModo(campos.presupuestoEnSistema)}>
@@ -334,9 +347,13 @@ export default function OrdenRetiroForm({ usuario, orden, cotizacion, onCambios,
           </button>
         </div>
         {campos.presupuestoEnSistema ? (
-          <div style={{ padding: '14px 16px', borderRadius: '8px', background: '#ebf8ff', border: '1px solid #90cdf4', color: '#2a4365', fontSize: '16px', fontWeight: '700' }}>
-            Hay un presupuesto en sistema
-          </div>
+          <>
+            <div style={{ padding: '14px 16px', borderRadius: '8px', background: '#ebf8ff', border: '1px solid #90cdf4', color: '#2a4365', fontSize: '16px', fontWeight: '700', marginBottom: '12px' }}>
+              Hay un presupuesto en sistema
+            </div>
+            <label style={LABEL}>¿A nombre de quién está el presupuesto?</label>
+            <input value={campos.presupuestoNombre} onChange={e => cambiar('presupuestoNombre', e.target.value)} placeholder="ej. Centro Médico de Salto" style={IS} />
+          </>
         ) : (
           <>
             <div style={{ marginBottom: '12px' }}>

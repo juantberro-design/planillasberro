@@ -110,6 +110,7 @@ const levanteVacio = () => ({ cliente:'', estPallets:'', estBultos:'', bultos:''
 //   ordenDest, ordenObs = destinatario y observaciones de la orden (los ve el chofer)
 //   presupuestoEnSistema = la orden dice «Presupuestado en sistema»: en SPP se muestra eso y no se escribe
 //                          (se cambia desde la orden, en Retiros puntuales, y se pasa solo a esta fila)
+//   presupuestoNombre = a nombre de quién está ese presupuesto (sale al lado)
 const puntualVacio = () => ({ cliente:'', estPallets:'', estBultos:'', bultos:'', palletDesarmar:'', comChofer:'', comOficina:'', comCoord:'', spp:'', controlOk:false })
 
 // ── Botón "Cómo llegar" (Google Maps o Waze) ──
@@ -631,6 +632,7 @@ export default function Planilla() {
       comCoord: (o.articulos || []).join(', '),   // la mercadería que hay que retirar
       spp: o.spp || '',
       presupuestoEnSistema: !!o.presupuestoEnSistema,
+      presupuestoNombre: o.presupuestoNombre || '',
       ordenRetiroId: o.id,
       ordenDir: o.dirRetiro || '',                 // no se muestra: es para el botón "Cómo llegar"
       ordenMaps: o.mapsLink || '',
@@ -1199,7 +1201,10 @@ export default function Planilla() {
                 <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
                   <span style={{ fontSize:'13px', fontWeight:'700', color:'#553c9a', whiteSpace:'nowrap' }}>💵 SPP</span>
                   {l.presupuestoEnSistema
-                    ? <span style={{ fontSize:'15px', fontWeight:'700', color:'#1a1a2e' }}>Presupuestado en sistema</span>
+                    ? <span style={{ fontSize:'15px', color:'#1a1a2e' }}>
+                        <b>Presupuestado en sistema</b>
+                        {l.presupuestoNombre && <> · a nombre de <b>{l.presupuestoNombre}</b></>}
+                      </span>
                     : puedeTraerOrden
                       ? <div style={{ width:'120px' }}><Campo seccion="clientesPuntuales" i={i} campo="spp" delay={3000} placeholder="—" alSalir={() => sincronizarSpp(i)} /></div>
                       : <span style={{ fontSize:'15px', fontWeight:'700', color:'#1a1a2e' }}>{l.spp || '—'}</span>}

@@ -12,6 +12,7 @@ import RecepcionCamioneta from '../components/RecepcionCamioneta.jsx'
 import { filaSinCamioneta } from '../utils/vehiculos'
 import { textoADias } from '../utils/precargados'
 import { ordenarPendientes, etiquetaCuando } from '../utils/cotizador'
+import { FotosChofer, BotonVerFotos, VisorFotos, subirFotoRetiro, borrarArchivoFoto, MAX_FOTOS } from '../components/FotosRetiro.jsx'
 
 // Cómo se ven Levantes y Clientes puntuales mientras el chofer no tiene camioneta: grises y sin poder tocarse
 const BLOQUEADO = { opacity: 0.4, pointerEvents: 'none', userSelect: 'none' }
@@ -22,7 +23,11 @@ function calcularDiff(anterior, nuevo) {
     listaNueva.forEach((item, i) => {
       const ant = listaAnterior[i] || {}
       Object.keys(item).forEach(campo => {
-        const a = String(ant[campo] ?? ''), b = String(item[campo] ?? '')
+        // Las fotos se anotan en el historial como cantidad ("2 fotos"), no como datos técnicos
+        const comoTexto = v => campo === 'fotos'
+          ? (Array.isArray(v) && v.length ? `${v.length} foto${v.length === 1 ? '' : 's'}` : '')
+          : String(v ?? '')
+        const a = comoTexto(ant[campo]), b = comoTexto(item[campo])
         if (a !== b) cambios.push({ seccion, fila: i+1, campo, de: a||'(vacío)', a: b||'(vacío)' })
       })
     })
@@ -104,14 +109,16 @@ const entregaVacia = () => ({ id: crearIdEntrega(), remitente:'', destinatario:'
 // estPallets / estBultos = carga estimada del retiro (la cargan el coordinador o el admin)
 const levanteVacio = () => ({ cliente:'', estPallets:'', estBultos:'', bultos:'', palletDesarmar:'', comChofer:'', comOficina:'', controlOk:false })
 // Clientes puntuales además tienen:
-//   comCoord = comentario del coordinador (lo escriben coordinador y admin; lo ven todos, también el chofer)
+//   comCoord = comentario del coordinador (lo escriben coordinador y admin)
+//   comCoordPara = para quién es ese comentario: 'ambos' (por defecto), 'chofer' (no lo ven los operadores)
+//                  u 'oficina' (no lo ve el chofer). Lo eligen coordinador y admin.
 //   spp      = SPP (lo escriben coordinador y admin; lo ve la oficina, NO el chofer)
 //   ordenRetiroId, ordenDir, ordenMaps = si vino de una orden de "Retiros puntuales" (para el botón "Cómo llegar")
 //   ordenDest, ordenObs = destinatario y observaciones de la orden (los ve el chofer)
 //   presupuestoEnSistema = la orden dice «Presupuestado en sistema»: en SPP se muestra eso y no se escribe
 //                          (se cambia desde la orden, en Retiros puntuales, y se pasa solo a esta fila)
 //   presupuestoNombre = a nombre de quién está ese presupuesto (sale al lado)
-const puntualVacio = () => ({ cliente:'', estPallets:'', estBultos:'', bultos:'', palletDesarmar:'', comChofer:'', comOficina:'', comCoord:'', spp:'', controlOk:false })
+const puntualVacio = () => ({ cliente:'', estPallets:'', estBultos:'', bultos:'', palletDesarmar:'', comChofer:'', comOficina:'', comCoord:'', comCoordPara:'ambos', spp:'', controlOk:false })
 
 // ── Botón "Cómo llegar" (Google Maps o Waze) ──
 // Busca coordenadas dentro de un link largo de Google Maps (@-34.9,-56.1 · ?q=-34.9,-56.1 · !3d-34.9!4d-56.1)
@@ -290,6 +297,15 @@ export default function Planilla() {
   const grillaRetiros = verEstimado ? GRILLA_RETIROS : GRILLA_RETIROS_SIN_EST
   const titulosRetiros = verEstimado ? TITULOS_RETIROS : TITULOS_RETIROS_SIN_EST
   const soloLectura = esChofer && fecha < hoy()
+  // ¿Este usuario ve el comentario del coordinador de esta fila?
+  //   'oficina' → no lo ve el chofer · 'chofer' → no lo ven los operadores · 'ambos' → lo ven todos
+  function veComCoord(l) {
+    if (!l.comCoord) return false
+    const para = l.comCoordPara || 'ambos'
+    if (esChofer) return para !== 'oficina'
+    if (usuario.rol === 'operador') return para !== 'chofer'
+    return true
+  }
 
   const [nombreChofer, setNombreChofer] = useState('')
   const [todosClientes, setTodosClientes] = useState([])
@@ -342,6 +358,16 @@ export default function Planilla() {
 
   // Snapshot visual para renders selectivos
   const [snapshot, setSnapshot] = useState(null)
+
+  // ── Fotos de mercadería en los retiros ──
+  // Hay UN solo selector de archivos (cámara) para toda la planilla, fuera de las tarjetas:
+  // las tarjetas se vuelven a dibujar seguido y, si el selector estuviera adentro, la foto
+  // se podría perder mientras el chofer está en la cámara.
+  const inputFotoRef = useRef(null)
+  const fotoDestino = useRef(null)                      // { seccion, i } del retiro al que va la foto
+  const [subiendoFoto, setSubiendoFoto] = useState({}) // { 'levantes-3': true }
+  const [errorFoto, setErrorFoto] = useState({})       // { 'levantes-3': 'mensaje' }
+  const [fotosAbiertas, setFotosAbiertas] = useState(null) // { fotos, titulo } que se ven en grande
 
   useEffect(() => { cargarChoferYClientes() }, [choferId])
 
@@ -595,6 +621,72 @@ export default function Planilla() {
     datos.current[seccion][i][campo] = valor
     setSnapshot(JSON.parse(JSON.stringify(datos.current)))
     programar(delay)
+  }
+
+  // ── Fotos de mercadería ──
+  // Busca la fila del retiro: primero en la misma posición y, si la oficina movió las filas
+  // mientras se subía la foto, por el nombre del cliente.
+  function filaDelRetiro(seccion, i, cliente) {
+    const lista = datos.current[seccion]
+    if (lista[i] && lista[i].cliente === cliente) return i
+    return lista.findIndex(f => f.cliente === cliente)
+  }
+
+  // Botón "📷 Sacar foto" de una tarjeta: abre la cámara
+  function sacarFoto(seccion, i) {
+    const clave = `${seccion}-${i}`
+    fotoDestino.current = { seccion, i, cliente: datos.current[seccion][i].cliente }
+    setErrorFoto(e => ({ ...e, [clave]: '' }))
+    if (inputFotoRef.current) {
+      inputFotoRef.current.value = '' // así se puede volver a elegir aunque sea la misma
+      inputFotoRef.current.click()
+    }
+  }
+
+  // Cuando el chofer sacó la foto: se achica, se sube y se anota en el retiro
+  async function alElegirFoto(ev) {
+    const archivo = ev.target.files && ev.target.files[0]
+    const destino = fotoDestino.current
+    if (!archivo || !destino) return
+    const clave = `${destino.seccion}-${destino.i}`
+    setSubiendoFoto(s => ({ ...s, [clave]: true }))
+    try {
+      const foto = await subirFotoRetiro(archivo, { fecha, choferId, turno, usuario: usuarioRef.current })
+      const fila = filaDelRetiro(destino.seccion, destino.i, destino.cliente)
+      if (fila < 0) throw new Error('El retiro ya no está en la planilla')
+      const actuales = datos.current[destino.seccion][fila].fotos || []
+      if (actuales.length >= MAX_FOTOS) {
+        await borrarArchivoFoto(foto).catch(() => {})
+        setErrorFoto(e => ({ ...e, [clave]: `Ya hay ${MAX_FOTOS} fotos en este retiro (es el máximo).` }))
+        return
+      }
+      datos.current[destino.seccion][fila].fotos = [...actuales, foto]
+      setSnapshot(JSON.parse(JSON.stringify(datos.current)))
+      programar(0)
+    } catch (e) {
+      console.error('Error al subir la foto:', e)
+      setErrorFoto(er => ({ ...er, [clave]: 'No se pudo subir la foto. Revisá la señal y probá de nuevo.' }))
+    } finally {
+      setSubiendoFoto(s => ({ ...s, [clave]: false }))
+    }
+  }
+
+  // El chofer borra una foto suya (la ✕ roja sobre la miniatura)
+  async function borrarFoto(seccion, i, foto) {
+    const clave = `${seccion}-${i}`
+    setErrorFoto(e => ({ ...e, [clave]: '' }))
+    try {
+      await borrarArchivoFoto(foto)
+      const fila = filaDelRetiro(seccion, i, datos.current[seccion][i]?.cliente)
+      if (fila >= 0) {
+        datos.current[seccion][fila].fotos = (datos.current[seccion][fila].fotos || []).filter(f => f.path !== foto.path)
+        setSnapshot(JSON.parse(JSON.stringify(datos.current)))
+        programar(0)
+      }
+    } catch (e) {
+      console.error('Error al borrar la foto:', e)
+      setErrorFoto(er => ({ ...er, [clave]: 'No se pudo borrar la foto. Probá de nuevo.' }))
+    }
   }
 
   // ── Órdenes de retiro (pestaña "Retiros puntuales") ──
@@ -860,7 +952,9 @@ export default function Planilla() {
 
   function FilaLevante({ l, i, seccion, clienteEditable, oficina }) {
     const controlOk = snapshot[seccion][i]?.controlOk || false
+    const fotos = snapshot[seccion][i]?.fotos || []
     return (
+      <>
       <div style={{ display:'grid', gridTemplateColumns:grillaRetiros, gap:'6px', marginBottom:'8px', alignItems:'end', background: controlOk ? '#e6ffed' : 'transparent', borderRadius:'8px', padding:'4px', boxSizing:'border-box' }}>
         <div>
           {clienteEditable ? (
@@ -896,6 +990,12 @@ export default function Planilla() {
           )}
         </div>
       </div>
+      {fotos.length > 0 && (
+        <div style={{ margin:'-4px 0 12px 4px' }}>
+          <BotonVerFotos fotos={fotos} onAbrir={() => setFotosAbiertas({ fotos, titulo: l.cliente })} />
+        </div>
+      )}
+      </>
     )
   }
 
@@ -953,12 +1053,23 @@ export default function Planilla() {
         )}
 
         {seccion === 'clientesPuntuales' && <InfoOrdenChofer l={l} />}
-        {seccion === 'clientesPuntuales' && l.comCoord && (
+        {seccion === 'clientesPuntuales' && veComCoord(l) && (
           <div style={{ marginTop:'10px', padding:'10px 12px', background:'#faf5ff', border:'1px solid #d6bcfa', borderRadius:'8px', fontSize:'15px', color:'#44337a' }}>
             📝 <strong>Coordinador:</strong> {l.comCoord}
           </div>
         )}
         {seccion === 'clientesPuntuales' && <BotonComoLlegar l={l} />}
+
+        <FotosChofer
+          fotos={l.fotos}
+          uidActual={usuario.uid}
+          puedeEditar={!soloLectura}
+          subiendo={!!subiendoFoto[`${seccion}-${i}`]}
+          error={errorFoto[`${seccion}-${i}`]}
+          onSacar={() => sacarFoto(seccion, i)}
+          onBorrar={foto => borrarFoto(seccion, i, foto)}
+          onAbrir={() => setFotosAbiertas({ fotos: l.fotos || [], titulo: l.cliente })}
+        />
       </div>
     )
   }
@@ -1196,7 +1307,12 @@ export default function Planilla() {
                 </button>
               </div>
             </div>
-            {(puedeTraerOrden ? (l.cliente || l.ordenRetiroId) : (l.spp || l.comCoord || l.ordenRetiroId)) && (
+            {l.fotos?.length > 0 && (
+              <div style={{ margin:'-4px 0 12px 4px' }}>
+                <BotonVerFotos fotos={l.fotos} onAbrir={() => setFotosAbiertas({ fotos: l.fotos, titulo: l.cliente })} />
+              </div>
+            )}
+            {(puedeTraerOrden ?(l.cliente || l.ordenRetiroId) : (l.spp || veComCoord(l) || l.ordenRetiroId)) && (
               <div style={{ display:'flex', gap:'10px 16px', flexWrap:'wrap', alignItems:'center', background:'#faf5ff', border:'1px solid #d6bcfa', borderRadius:'8px', padding:'8px 12px', margin:'-2px 0 14px' }}>
                 <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
                   <span style={{ fontSize:'13px', fontWeight:'700', color:'#553c9a', whiteSpace:'nowrap' }}>💵 SPP</span>
@@ -1209,11 +1325,27 @@ export default function Planilla() {
                       ? <div style={{ width:'120px' }}><Campo seccion="clientesPuntuales" i={i} campo="spp" delay={3000} placeholder="—" alSalir={() => sincronizarSpp(i)} /></div>
                       : <span style={{ fontSize:'15px', fontWeight:'700', color:'#1a1a2e' }}>{l.spp || '—'}</span>}
                 </div>
-                <div style={{ display:'flex', alignItems:'center', gap:'8px', flex:'1 1 280px', minWidth:0 }}>
+                <div style={{ display:'flex', alignItems:'center', gap:'8px', flex:'1 1 280px', minWidth:0, flexWrap:'wrap' }}>
                   <span style={{ fontSize:'13px', fontWeight:'700', color:'#553c9a', whiteSpace:'nowrap' }}>📝 Com. coordinador</span>
                   {puedeTraerOrden
                     ? <div style={{ flex:1 }}><Campo seccion="clientesPuntuales" i={i} campo="comCoord" delay={5000} placeholder="Ej: mercadería a retirar" /></div>
-                    : <span style={{ fontSize:'15px', color:'#1a1a2e' }}>{l.comCoord || '—'}</span>}
+                    : <span style={{ fontSize:'15px', color:'#1a1a2e' }}>{veComCoord(l) ? l.comCoord : '—'}</span>}
+                  {puedeTraerOrden && (
+                    <div style={{ display:'flex', alignItems:'center', gap:'4px', flexShrink:0 }}>
+                      <span style={{ fontSize:'12px', color:'#553c9a', whiteSpace:'nowrap' }}>Lo ve:</span>
+                      {[['ambos','Ambos'],['chofer','Chofer'],['oficina','Oficina']].map(([valor, texto]) => {
+                        const elegido = (l.comCoordPara || 'ambos') === valor
+                        return (
+                          <button key={valor} type="button" disabled={soloLectura}
+                            onClick={() => set('clientesPuntuales', i, 'comCoordPara', valor, 0)}
+                            style={{ padding:'5px 10px', borderRadius:'6px', fontSize:'12px', fontWeight:'600', cursor:'pointer', whiteSpace:'nowrap',
+                              border:`1px solid ${elegido ? '#553c9a' : '#d6bcfa'}`, background: elegido ? '#553c9a' : 'white', color: elegido ? 'white' : '#553c9a' }}>
+                            {texto}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
                 </div>
                 {(l.ordenDest || l.ordenObs) && (
                   <div style={{ flexBasis:'100%', display:'flex', gap:'6px 16px', flexWrap:'wrap', fontSize:'14px' }}>
@@ -1282,10 +1414,10 @@ export default function Planilla() {
             {puntualesChofer.map(l => (
               <div key={l._i}>
                 <FilaLevante l={l} i={l._i} seccion="clientesPuntuales" clienteEditable={false} oficina={false} />
-                {(l.comCoord || l.ordenDir || l.ordenMaps || l.ordenDest || l.ordenObs) && (
+                {(veComCoord(l) || l.ordenDir || l.ordenMaps || l.ordenDest || l.ordenObs) && (
                   <div style={{ background:'#faf5ff', border:'1px solid #d6bcfa', borderRadius:'8px', padding:'8px 12px', margin:'-2px 0 14px', maxWidth:'480px' }}>
                     <InfoOrdenChofer l={l} />
-                    {l.comCoord && <div style={{ fontSize:'14px', color:'#44337a' }}>📝 <strong>Coordinador:</strong> {l.comCoord}</div>}
+                    {veComCoord(l) && <div style={{ fontSize:'14px', color:'#44337a' }}>📝 <strong>Coordinador:</strong> {l.comCoord}</div>}
                     <BotonComoLlegar l={l} />
                   </div>
                 )}
@@ -1320,6 +1452,15 @@ export default function Planilla() {
 
       {!soloLectura && (
         <BarraGuardado store={estadoGuardado.current} mostrarBoton={esOficina} onGuardar={guardarAhora} />
+      )}
+
+      {/* Cámara para las fotos de mercadería (invisible; la abre el botón "📷 Sacar foto") */}
+      <input ref={inputFotoRef} type="file" accept="image/*" capture="environment"
+        onChange={alElegirFoto} style={{ display:'none' }} />
+
+      {/* Fotos en grande */}
+      {fotosAbiertas && (
+        <VisorFotos fotos={fotosAbiertas.fotos} titulo={fotosAbiertas.titulo} onCerrar={() => setFotosAbiertas(null)} />
       )}
 
       <style>{`

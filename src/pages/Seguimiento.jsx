@@ -7,6 +7,7 @@ import { useGps } from '../hooks/useGps'
 import { useAsignacion } from '../hooks/useAsignacion'
 import { ubicacionDeChofer } from '../utils/gps'
 import AvisoGps from '../components/AvisoGps'
+import { VerFotos } from '../components/FotosRetiro.jsx'
 
 // ─────────────────────────────────────────────────────────────
 // Pantalla de SEGUIMIENTO (rol "supervisor").
@@ -247,6 +248,9 @@ export default function Seguimiento() {
                   {tieneValor(ret.comChofer) && <Dato><b>Comentario chofer:</b> {ret.comChofer}</Dato>}
                   {tieneValor(ret.comOficina) && <Dato><b>Comentario oficina:</b> {ret.comOficina}</Dato>}
                   {ret.controlOk && <Dato color="#3182ce">✔ Controlado por la oficina</Dato>}
+                  {ret.fotos?.length > 0 && (
+                    <div style={{ marginTop: '8px' }}><VerFotos fotos={ret.fotos} titulo={ret.cliente} /></div>
+                  )}
                 </Tarjeta>
               )
             })}

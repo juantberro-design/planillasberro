@@ -71,9 +71,13 @@ export default function Layout() {
           >
             {menuAbierto ? '✕' : '☰'}
           </button>
-          <span style={{ fontWeight: '700', fontSize: '15px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            Transportes Berro
-          </span>
+          {/* Logo de Berro sobre una placa blanca (el logo tiene letras negras y no se verían sobre el fondo oscuro) */}
+          <div style={{
+            background: 'white', borderRadius: '8px', padding: '3px 8px',
+            display: 'flex', alignItems: 'center', flexShrink: 0
+          }}>
+            <img src="/logo-berro.png" alt="Transportes Berro" style={{ height: '38px', width: 'auto', display: 'block' }} />
+          </div>
           {/* Nav horizontal — se oculta en mobile vía CSS, reemplazado por el menú desplegable.
               Si en la pantalla no entran todos los botones, pasan a una segunda fila (en vez de taparse con "Salir"). */}
           <nav className="berro-nav-desktop" style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 4px', marginLeft: '20px' }}>

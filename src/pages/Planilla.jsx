@@ -689,6 +689,26 @@ export default function Planilla() {
     }
   }
 
+  // ── "Sin mercadería" ──
+  // El chofer marca que fue al retiro y no había nada. Cuenta como retiro hecho.
+  // Solo en los retiros comunes (levantes): los clientes puntuales se coordinan antes y siempre hay mercadería.
+  // Al marcarlo se vacían Bultos y Pallets a desarmar (y quedan bloqueados); al desmarcarlo se habilitan de nuevo.
+  function marcarSinMercaderia(seccion, i) {
+    const fila = datos.current[seccion][i]
+    if (!fila) return
+    if (fila.sinMercaderia) {
+      fila.sinMercaderia = false
+    } else {
+      const tieneDatos = String(fila.bultos ?? '').trim() !== '' || String(fila.palletDesarmar ?? '').trim() !== ''
+      if (tieneDatos && !window.confirm('Ya cargaste bultos o pallets en este retiro. Si marcás "Sin mercadería" se borran. ¿Seguir?')) return
+      fila.sinMercaderia = true
+      fila.bultos = ''
+      fila.palletDesarmar = ''
+    }
+    setSnapshot(JSON.parse(JSON.stringify(datos.current)))
+    programar(0)
+  }
+
   // ── Órdenes de retiro (pestaña "Retiros puntuales") ──
   // Una orden pendiente se trae a "Clientes puntuales" de esta planilla. La fila queda unida a la
   // orden (ordenRetiroId) y, cuando la oficina le pone el ✓, la orden se marca sola como "Ya se hizo".
@@ -953,6 +973,7 @@ export default function Planilla() {
   function FilaLevante({ l, i, seccion, clienteEditable, oficina }) {
     const controlOk = snapshot[seccion][i]?.controlOk || false
     const fotos = snapshot[seccion][i]?.fotos || []
+    const sinMerc = !!snapshot[seccion][i]?.sinMercaderia
     return (
       <>
       <div style={{ display:'grid', gridTemplateColumns:grillaRetiros, gap:'6px', marginBottom:'8px', alignItems:'end', background: controlOk ? '#e6ffed' : 'transparent', borderRadius:'8px', padding:'4px', boxSizing:'border-box' }}>
@@ -971,8 +992,8 @@ export default function Planilla() {
         </div>
         {verEstimado && <div><Campo seccion={seccion} i={i} campo="estPallets" type="number" delay={3000} disabled={soloLectura || !puedeEstimar} /></div>}
         {verEstimado && <div><Campo seccion={seccion} i={i} campo="estBultos" type="number" delay={3000} disabled={soloLectura || !puedeEstimar} /></div>}
-        <div><Campo seccion={seccion} i={i} campo="bultos" type="number" delay={3000} disabled={soloLectura} /></div>
-        <div><Campo seccion={seccion} i={i} campo="palletDesarmar" type="number" delay={3000} disabled={soloLectura} /></div>
+        <div><Campo seccion={seccion} i={i} campo="bultos" type="number" delay={3000} disabled={soloLectura || sinMerc} placeholder={sinMerc ? 'Sin merc.' : ''} /></div>
+        <div><Campo seccion={seccion} i={i} campo="palletDesarmar" type="number" delay={3000} disabled={soloLectura || sinMerc} /></div>
         <div><Campo seccion={seccion} i={i} campo="comChofer" delay={5000} disabled={soloLectura && !esChofer} placeholder="..." /></div>
         <div><Campo seccion={seccion} i={i} campo="comOficina" delay={5000} disabled={!esOficina} placeholder="..." /></div>
         <div style={{ display:'flex', justifyContent:'center', alignItems:'center' }}>
@@ -990,9 +1011,14 @@ export default function Planilla() {
           )}
         </div>
       </div>
-      {fotos.length > 0 && (
-        <div style={{ margin:'-4px 0 12px 4px' }}>
-          <BotonVerFotos fotos={fotos} onAbrir={() => setFotosAbiertas({ fotos, titulo: l.cliente })} />
+      {(fotos.length > 0 || sinMerc) && (
+        <div style={{ margin:'-4px 0 12px 4px', display:'flex', gap:'8px', alignItems:'center', flexWrap:'wrap' }}>
+          {sinMerc && (
+            <span style={{ background:'#feebc8', color:'#9c4221', border:'1px solid #f6ad55', borderRadius:'12px', padding:'3px 10px', fontSize:'12px', fontWeight:'600' }}>
+              🚫 Sin mercadería (lo marcó el chofer)
+            </span>
+          )}
+          {fotos.length > 0 && <BotonVerFotos fotos={fotos} onAbrir={() => setFotosAbiertas({ fotos, titulo: l.cliente })} />}
         </div>
       )}
       </>
@@ -1017,6 +1043,11 @@ export default function Planilla() {
       }}>
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'12px' }}>
           <span style={{ fontWeight:'700', fontSize:'16px', color:'#1a1a2e' }}>{l.cliente}</span>
+          {l.sinMercaderia && !l.controlOk && (
+            <span style={{ background:'#dd6b20', color:'white', borderRadius:'12px', padding:'2px 10px', fontSize:'11px', fontWeight:'600' }}>
+              Sin mercadería
+            </span>
+          )}
           {l.controlOk && (
             <span style={{ background:'#3182ce', color:'white', borderRadius:'12px', padding:'2px 10px', fontSize:'11px', fontWeight:'600' }}>
               ✓ Controlado
@@ -1033,11 +1064,11 @@ export default function Planilla() {
         <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'10px', marginBottom:'10px' }}>
           <div>
             <label style={LS}>Bultos</label>
-            <Campo seccion={seccion} i={i} campo="bultos" type="number" delay={3000} disabled={soloLectura} />
+            <Campo seccion={seccion} i={i} campo="bultos" type="number" delay={3000} disabled={soloLectura || !!l.sinMercaderia} placeholder={l.sinMercaderia ? 'Sin mercadería' : ''} />
           </div>
           <div>
             <label style={LS}>Pallets a desarmar</label>
-            <Campo seccion={seccion} i={i} campo="palletDesarmar" type="number" delay={3000} disabled={soloLectura} />
+            <Campo seccion={seccion} i={i} campo="palletDesarmar" type="number" delay={3000} disabled={soloLectura || !!l.sinMercaderia} />
           </div>
         </div>
 
@@ -1069,6 +1100,8 @@ export default function Planilla() {
           onSacar={() => sacarFoto(seccion, i)}
           onBorrar={foto => borrarFoto(seccion, i, foto)}
           onAbrir={() => setFotosAbiertas({ fotos: l.fotos || [], titulo: l.cliente })}
+          sinMercaderia={!!l.sinMercaderia}
+          onSinMercaderia={seccion === 'levantes' ? () => marcarSinMercaderia(seccion, i) : undefined}
         />
       </div>
     )

@@ -23,8 +23,10 @@ function turnoActual() {
   return new Date().getHours() < 12 ? 'mañana' : 'tarde'
 }
 
-// Un levante/cliente puntual cuenta como "hecho" (para el número de la tarjeta) cuando el chofer cargó los bultos.
+// Un levante/cliente puntual cuenta como "hecho" (para el número de la tarjeta) cuando el chofer cargó los bultos
+// o marcó "Sin mercadería".
 function levanteHecho(l) {
+  if (l.cliente && l.sinMercaderia) return true
   return !!(l.cliente && l.bultos !== undefined && l.bultos !== null && String(l.bultos).trim() !== '')
 }
 

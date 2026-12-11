@@ -49,9 +49,9 @@ const entregaCargada = e => tieneValor(e.remitente) || tieneValor(e.destinatario
 const entregaHecha = e => !!(e.ok || e.remitoOk)
 
 // Retiro (levante o puntual): cuenta si tiene cliente.
-// Está HECHO cuando el chofer cargó los bultos.
+// Está HECHO cuando el chofer cargó los bultos o marcó "Sin mercadería".
 const retiroCargado = r => tieneValor(r.cliente)
-const retiroHecho = r => tieneValor(r.bultos)
+const retiroHecho = r => tieneValor(r.bultos) || !!r.sinMercaderia
 
 // Arma las listas limpias de una planilla
 function resumir(data) {
@@ -233,8 +233,8 @@ export default function Seguimiento() {
                 <Tarjeta key={i} hecho={hecho}>
                   <FilaTitulo
                     titulo={ret.cliente}
-                    estado={hecho ? '✅ Retirado' : '⏳ Pendiente'}
-                    colorEstado={hecho ? '#38a169' : '#888'}
+                    estado={ret.sinMercaderia ? '🚫 Sin mercadería' : hecho ? '✅ Retirado' : '⏳ Pendiente'}
+                    colorEstado={ret.sinMercaderia ? '#dd6b20' : hecho ? '#38a169' : '#888'}
                   />
                   {ret.puntual && <Dato>Cliente puntual</Dato>}
                   {verEstimado && (tieneValor(ret.estPallets) || tieneValor(ret.estBultos)) && (
@@ -243,7 +243,7 @@ export default function Seguimiento() {
                       tieneValor(ret.estBultos) && `${ret.estBultos} bultos`
                     ].filter(Boolean).join(' · ')}</Dato>
                   )}
-                  {hecho && <Dato><b>Bultos:</b> {ret.bultos}</Dato>}
+                  {hecho && !ret.sinMercaderia && <Dato><b>Bultos:</b> {ret.bultos}</Dato>}
                   {tieneValor(ret.palletDesarmar) && <Dato><b>Pallets a desarmar:</b> {ret.palletDesarmar}</Dato>}
                   {tieneValor(ret.comChofer) && <Dato><b>Comentario chofer:</b> {ret.comChofer}</Dato>}
                   {tieneValor(ret.comOficina) && <Dato><b>Comentario oficina:</b> {ret.comOficina}</Dato>}

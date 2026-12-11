@@ -116,7 +116,9 @@ export function VerFotos({ fotos, titulo }) {
 
 // Parte de la tarjeta del chofer: miniaturas + botón "📷 Sacar foto".
 // No guarda estado propio (la tarjeta se vuelve a dibujar seguido); todo viene de la planilla.
-export function FotosChofer({ fotos, uidActual, puedeEditar, subiendo, error, onSacar, onBorrar, onAbrir }) {
+// sinMercaderia / onSinMercaderia (opcionales): botón "Sin mercadería" al lado de "Sacar foto".
+// El chofer lo toca cuando fue a retirar y no había nada; lo vuelve a tocar para desmarcarlo.
+export function FotosChofer({ fotos, uidActual, puedeEditar, subiendo, error, onSacar, onBorrar, onAbrir, sinMercaderia, onSinMercaderia }) {
   const lista = fotos || []
   const lleno = lista.length >= MAX_FOTOS
   return (
@@ -143,7 +145,8 @@ export function FotosChofer({ fotos, uidActual, puedeEditar, subiendo, error, on
         </div>
       )}
       {puedeEditar && (
-        subiendo
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+        {subiendo
           ? <div style={{ fontSize: '14px', color: '#2b6cb0', padding: '8px 0' }}>⏳ Subiendo foto…</div>
           : lleno
             ? <div style={{ fontSize: '13px', color: '#888' }}>Ya hay {MAX_FOTOS} fotos (es el máximo).</div>
@@ -153,7 +156,18 @@ export function FotosChofer({ fotos, uidActual, puedeEditar, subiendo, error, on
                   padding: '10px 16px', fontSize: '15px', fontWeight: '600', cursor: 'pointer', fontFamily: 'inherit'
                 }}>
                 📷 Sacar foto
-              </button>
+              </button>}
+        {onSinMercaderia && (
+          <button type="button" onClick={onSinMercaderia}
+            style={{
+              background: sinMercaderia ? '#dd6b20' : 'white', color: sinMercaderia ? 'white' : '#1a1a2e',
+              border: `1px solid ${sinMercaderia ? '#dd6b20' : '#cbd5e0'}`, borderRadius: '8px',
+              padding: '10px 16px', fontSize: '15px', fontWeight: '600', cursor: 'pointer', fontFamily: 'inherit'
+            }}>
+            {sinMercaderia ? '✓ Sin mercadería' : '🚫 Sin mercadería'}
+          </button>
+        )}
+        </div>
       )}
       {error && <div style={{ fontSize: '13px', color: '#c53030', marginTop: '6px' }}>{error}</div>}
     </div>
